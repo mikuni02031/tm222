@@ -162,7 +162,7 @@ function newRace() {
   G.race = LG.genRace(G.turn, G.turns, G.types[G.turn], G.envs[G.turn], G.used);
   G.used = G.used.concat(G.race.horses.map((h) => h.id)).slice(-70);
   G.bets = {}; G.betPos = 0; G.results = null; G.phase = 'card';
-  G.order = G.players.map((_, i) => (i + G.turn) % G.players.length);
+  G.order = G.players.map((_, i) => i);      // ベットは毎回プレイヤー1から順番に
   // コイン0の人はベット時に借金できる（このレースで借りた額は G.turnDebt に記録）
   G.turnDebt = {};
   G.relief = G.players.filter((p) => p.coins <= 0).map((p) => p.name);
