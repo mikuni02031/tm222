@@ -47,16 +47,16 @@ export function pickEnvs(n) {
   return out;
 }
 
-// タイプごとの「役割」= 強さの範囲
-const ROLES = {
-  solo: [[96, 100], [72, 93], [72, 93], [72, 93], [72, 93], [72, 93], [72, 93]],
-  duo: [[95, 100], [95, 100], [72, 92], [72, 92], [72, 92], [72, 92], [72, 92]],
-  trio: [[94, 100], [94, 100], [94, 100], [72, 91], [72, 91], [72, 91], [72, 91]],
-  normal: [[96, 100], [93, 96], [93, 96], [72, 92], [72, 92], [72, 92], [72, 92]],
-  mixed: [[90, 96], [90, 96], [90, 96], [90, 96], [90, 96], [90, 96], [90, 96]],
-  chaos: [[84, 91], [84, 91], [84, 91], [84, 91], [84, 91], [84, 91], [84, 91]],
-  dream: [[97, 100], [97, 100], [97, 100], [97, 100], [97, 100], [97, 100], [97, 100]],
+// タイプごとの「役割」= 強さの範囲（上位の役割 + 残りを埋める範囲）
+const ROLE_TOP = {
+  solo: [[96, 100]],
+  duo: [[95, 100], [95, 100]],
+  trio: [[94, 100], [94, 100], [94, 100]],
+  normal: [[96, 100], [93, 96], [93, 96]],
+  mixed: [], chaos: [], dream: [],
 };
+const ROLE_FILL = { solo: [72, 93], duo: [72, 92], trio: [72, 91], normal: [72, 92], mixed: [90, 96], chaos: [84, 91], dream: [97, 100] };
+export const MIN_HORSES = 7, MAX_HORSES = 10;
 
 // 人気順の勝率テンプレート
 function tailProbs(mass, n, r, cap) {
@@ -75,7 +75,7 @@ function tailProbs(mass, n, r, cap) {
   return probs;
 }
 
-function genProbs(type) {
+function genProbs(type, n) {
   const R = RETURN_RATE;
   let fixed = [];
   let r;
@@ -94,13 +94,13 @@ function genProbs(type) {
   } else if (type === 'normal') {
     fixed = [step(2.2, 3.2)]; r = rnd(0.72, 0.85);
   } else if (type === 'mixed') {
-    fixed = [step(3.3, 4.2)]; r = rnd(0.8, 0.92);
+    fixed = [Math.round(rnd(3.3, 4.2) * (1 + (n - 7) * 0.07) * 10) / 10]; r = rnd(0.8, 0.92);
   } else { // chaos / dream
-    fixed = [step(4.4, 5.2)]; r = rnd(0.9, 0.97);
+    fixed = [Math.round(rnd(4.4, 5.2) * (n / 7) * 10) / 10]; r = rnd(0.9, 0.97);
   }
   const fp = fixed.map((o) => R / o);
   const mass = 1 - fp.reduce((a, b) => a + b, 0);
-  const tail = tailProbs(mass, 7 - fp.length, r, fp[fp.length - 1]);
+  const tail = tailProbs(mass, n - fp.length, r, fp[fp.length - 1]);
   const probs = fp.concat(tail);
   const odds = probs.map((p, i) => (i < fixed.length ? fixed[i] : Math.max(1.1, floor1(R / p))));
   return { probs, odds };
@@ -108,8 +108,10 @@ function genProbs(type) {
 
 function rollForm() { return weighted(FORMS, (f) => f.w); }
 
-export function genRace(turn, totalTurns, type, env, usedIds) {
-  const roles = ROLES[type].map((r) => ({ min: r[0], max: r[1] }));
+export function genRace(turn, totalTurns, type, env, usedIds, forceN) {
+  // 出走頭数は 7〜10頭でランダム
+  const n = Math.max(MIN_HORSES, Math.min(MAX_HORSES, forceN || rint(MIN_HORSES, MAX_HORSES)));
+  const roles = ROLE_TOP[type].concat(Array.from({ length: n - ROLE_TOP[type].length }, () => ROLE_FILL[type])).map((r) => ({ min: r[0], max: r[1] }));
   const used = new Set(usedIds || []);
   // 特別出走馬 1〜2頭
   const nFriends = Math.random() < 0.5 ? 1 : 2;
@@ -146,8 +148,8 @@ export function genRace(turn, totalTurns, type, env, usedIds) {
     e.eff = e.rating + f.delta + rnd(-0.8, 0.8);
   });
   entries.sort((a, b) => b.eff - a.eff);
-  const { probs, odds } = genProbs(type);
-  const nums = shuffle([1, 2, 3, 4, 5, 6, 7]);
+  const { probs, odds } = genProbs(type, n);
+  const nums = shuffle(Array.from({ length: n }, (_, i) => i + 1));
   const horses = entries.map((e, i) => ({
     num: nums[i], id: e.id, kind: e.kind || 'legend', name: e.name, friend: !!e.friend, style: e.style, bigNige: !!e.bigNige,
     coat: e.coat, catch: e.catch, form: e.form, p: probs[i], odds: odds[i], pop: i + 1,
@@ -175,12 +177,22 @@ export function drawOrder(race) {
 
 const horseOf = (race, num) => race.horses.find((h) => h.num === num);
 
-// 複勝: 7頭立てなので2着以内（JRAと同じく7頭以下は2着まで）
-export const PLACE_RANKS = 2;
+// 複勝: JRAと同じく 7頭以下は2着まで、8頭以上は3着まで
+export const placeRanksFor = (n) => (n >= 8 ? 3 : 2);
+export const placeRanks = (race) => placeRanksFor(race.horses.length);
 export function placeProb(race, num) {
-  const me = horseOf(race, num);
-  let P = me.p;
-  for (const h of race.horses) if (h.num !== num) P += h.p * (me.p / (1 - h.p));
+  const hs = race.horses, me = horseOf(race, num), k = placeRanks(race);
+  let P = me.p;                                                   // 1着
+  for (const a of hs) {
+    if (a.num === num) continue;
+    P += a.p * (me.p / (1 - a.p));                                // 2着
+    if (k >= 3) {
+      for (const b of hs) {
+        if (b.num === num || b.num === a.num) continue;
+        P += a.p * (b.p / (1 - a.p)) * (me.p / (1 - a.p - b.p));  // 3着
+      }
+    }
+  }
   return P;
 }
 
@@ -202,13 +214,13 @@ export function betOdds(race, type, sel) {
 
 export const BET_TYPES = {
   win: { label: '単勝', n: 1, hint: '1着を当てる' },
-  place: { label: '複勝', n: 1, hint: '2着以内に入れば的中（7頭立てなので2着まで）' },
+  place: { label: '複勝', n: 1, hint: '7頭立ては2着以内、8頭以上は3着以内で的中' },
   exacta: { label: '馬単', n: 2, hint: '1着→2着を順番どおりに当てる' },
   trifecta: { label: '3連単', n: 3, hint: '1着→2着→3着を順番どおりに当てる' },
 };
 
 export function isHit(bet, order) {
-  if (bet.type === 'place') return order.slice(0, PLACE_RANKS).includes(bet.sel[0]);
+  if (bet.type === 'place') return order.slice(0, placeRanksFor(order.length)).includes(bet.sel[0]);
   const n = BET_TYPES[bet.type].n;
   for (let i = 0; i < n; i++) if (bet.sel[i] !== order[i]) return false;
   return true;
@@ -225,6 +237,16 @@ export function settle(race, betsByPlayer, players) {
     const payout = bets.reduce((s, b) => s + b.pay, 0);
     return { idx, before: pl.coins, staked, payout, after: pl.coins - staked + payout, bets };
   });
+}
+
+// 激熱カットイン（たまに）: 虹は1着確定、金は高確率で1着。着順が決まった後に抽選する
+export const CUTIN_RATE = { rainbow: 0.05, gold: 0.12, goldHit: 0.85 };
+export function rollCutin(race, force) {
+  const r = Math.random();
+  const kind = force || (r < CUTIN_RATE.rainbow ? 'rainbow' : r < CUTIN_RATE.rainbow + CUTIN_RATE.gold ? 'gold' : null);
+  if (!kind) return null;
+  const hit = kind === 'rainbow' || Math.random() < CUTIN_RATE.goldHit;
+  return { kind, num: hit ? race.order[0] : race.order[1], tau: rnd(0.55, 0.61) };
 }
 
 export function fmtOdds(o) { return o.toFixed(1); }

@@ -62,6 +62,7 @@ function tryBuild(race, L, attempt) {
   const rng = mulberry32((race.seed || 1) + attempt * 7919);
   const R = (a, b) => a + rng() * (b - a);
   const order = race.order;
+  const n = order.length;
   const byNum = {};
   race.horses.forEach((h) => { byNum[h.num] = h; });
 
@@ -88,7 +89,7 @@ function tryBuild(race, L, attempt) {
   else if (r0 < 0.95) m2 = R(2.4, 6);
   else m2 = R(6, 10);
   gaps.push(m2);
-  for (let i = 2; i < 7; i++) {
+  for (let i = 2; i < n; i++) {
     const r = rng();
     const d = r < 0.3 ? R(0.15, 0.6) : r < 0.75 ? R(0.6, 2.5) : R(2.5, 6);
     gaps.push(gaps[i - 1] + d);
@@ -97,15 +98,25 @@ function tryBuild(race, L, attempt) {
   const styleMid = { nige: 7, senko: 2.5, sashi: -3, oikomi: -8 };
   const styleLate = { nige: 2.8, senko: 1.2, sashi: -1.6, oikomi: -3.2 };
   const safe = attempt >= 2;
+  // たまに「大逃げ」展開: 1頭が後続を大きく引き離して逃げる（逃げ切るか、捕まるかは着順しだい）
+  let escNum = 0;
+  if (!safe) {
+    const nige = race.horses.filter((h) => h.style === 'nige');
+    const big = nige.filter((h) => h.bigNige);
+    const pool = big.length ? big : nige.length ? nige : race.horses.filter((h) => h.style === 'senko');
+    if (pool.length && (race.forceEscape || rng() < (big.length ? 0.3 : 0.09))) escNum = pool[Math.floor(rng() * pool.length)].num;
+  }
 
   const horses = order.map((num, rank) => {
     const h = byNum[num];
     const dEnd = gaps[rank];
+    const isEsc = num === escNum;
     let mid = styleMid[h.style] + R(-1.6, 1.6);
-    if (h.style === 'nige' && h.bigNige) mid += R(5, 8);
+    if (isEsc) mid = R(23, 31);
+    else if (h.style === 'nige' && h.bigNige) mid += R(5, 8);
     const late = safe ? 0 : styleLate[h.style] * R(0.7, 1.3);
-    const startR = rng() < 0.08 ? R(-3.2, -2.2) : R(-1.0, 0.6);
-    const p86 = -dEnd * 0.55 + late;
+    const startR = isEsc ? R(0.3, 0.9) : rng() < 0.08 ? R(-3.2, -2.2) : R(-1.0, 0.6);
+    const p86 = isEsc ? (rank === 0 ? R(5, 9) : -dEnd * 0.55 + R(3, 6)) : -dEnd * 0.55 + late;
     const p66 = lerp(mid, p86, 0.45) + R(-0.8, 0.8);
     const ts = [0, 0.06, 0.22, 0.45, 0.66, 0.86, 1].map((x) => x * Tw);
     const vs = [0, startR, lerp(startR, mid, 0.8), mid + R(-1, 1), p66, p86, -dEnd];
@@ -156,8 +167,8 @@ function tryBuild(race, L, attempt) {
     .sort((a, b) => b.key - a.key).map((x) => x.h);
 
   const margins = [];
-  for (let i = 1; i < 7; i++) margins.push(marginLabel(gaps[i] - gaps[i - 1]));
-  const plan = { L, Tw, vc, horses, sRef, ranksAt, margins, gaps, photo: gaps[1] < 0.3, lastFinish: Math.max(...horses.map((h) => h.finishT)) };
+  for (let i = 1; i < n; i++) margins.push(marginLabel(gaps[i] - gaps[i - 1]));
+  const plan = { L, Tw, vc, horses, sRef, ranksAt, margins, gaps, escape: escNum, photo: gaps[1] < 0.3, lastFinish: Math.max(...horses.map((h) => h.finishT)) };
   plan.cues = buildCues(plan, race, rng);
   return plan;
 }
@@ -178,8 +189,11 @@ function buildCues(plan, race, rng) {
 
   let r = at(0.1);
   add(0.1, `ハナを切ったのは${no(r[0])}！`, 2);
+  const escH = plan.escape ? horses.find((h) => h.num === plan.escape) : null;
+  const lengths = (tau) => { const rr = at(tau), t = tau * Tw; return Math.max(1, Math.round((rr[0].sAt(t) - rr[1].sAt(t)) / 2.4)); };
   r = at(0.19);
-  add(0.19, `先頭は${nm(r[0])}、2番手に${nm(r[1])}、その後ろ${nm(r[2])}。`, 1);
+  if (escH && r[0] === escH) add(0.19, `${nm(escH)}がぐんぐん飛ばす！これは大逃げだ！`, 3);
+  else add(0.19, `先頭は${nm(r[0])}、2番手に${nm(r[1])}、その後ろ${nm(r[2])}。`, 1);
   const fav = horses.find((h) => h.pop === 1);
   r = at(0.29);
   const fr = r.indexOf(fav) + 1;
@@ -188,7 +202,8 @@ function buildCues(plan, race, rng) {
   else if (fr <= 5) add(0.29, `1番人気${nm(fav)}は中団${fr}番手。`, 2);
   else add(0.29, `1番人気${nm(fav)}は後方${fr}番手、じっくり構えた！`, 2);
   r = at(0.38);
-  add(0.38, `最後方に${nm(r[6])}。さあ3コーナーへ！`, 1);
+  if (escH && r[0] === escH) add(0.38, `${nm(escH)}、後続に${lengths(0.38)}馬身！一人旅！`, 2);
+  else add(0.38, `最後方に${nm(r[r.length - 1])}。さあ3コーナーへ！`, 1);
   const r45 = at(0.45);
   r = at(0.5);
   add(0.5, r[0] === r45[0] && r[0] === at(0.19)[0] ? `先頭は依然${nm(r[0])}！` : `先頭は${nm(r[0])}！${nm(r[1])}が続く！`, 1);
@@ -198,7 +213,8 @@ function buildCues(plan, race, rng) {
   if (mover) add(0.58, `${nm(mover)}が外から上がっていく！`, 2);
   else add(0.58, '馬群が一気に固まってきた！', 1);
   r = at(0.655);
-  add(0.655, `さあ最後の直線！先頭は${nm(r[0])}！`, 3);
+  if (escH && r[0] === escH) add(0.655, `さあ最後の直線！${nm(escH)}の大逃げ、逃げ切れるか！`, 3);
+  else add(0.655, `さあ最後の直線！先頭は${nm(r[0])}！`, 3);
 
   let prev = r, lastText = '';
   for (const tau of [0.72, 0.775, 0.83, 0.88, 0.925, 0.965]) {

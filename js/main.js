@@ -82,7 +82,7 @@ function howto() {
     <h2>あそびかた</h2>
     <ol class="howto">
       <li>人数・初期コイン・レース数を決める</li>
-      <li>出馬表を見て、スマホを回しながら1人ずつベット<br><small>単勝＝1着 / 複勝＝2着以内 / 馬単＝1→2着 / 3連単＝1→2→3着（順番どおり）</small></li>
+      <li>出馬表を見て、スマホを回しながら1人ずつベット<br><small>単勝＝1着 / 複勝＝2着以内（8頭以上は3着以内） / 馬単＝1→2着 / 3連単＝1→2→3着（順番どおり）</small></li>
       <li>全員ベットしたら3Dレース！</li>
       <li>的中したら「賭け金 × オッズ」が払い戻し</li>
       <li>全レース終了後、<b>(トップ − ベベ) ÷ ${LG.COINS_PER_DRINK}</b> 杯をベベが飲む<br><small>${LG.DRINKS_PER_VODKA}杯でウォッカ1カウント。飲めない分は「お酒帳簿」にたまります</small></li>
@@ -181,7 +181,7 @@ function raceHead() {
   return `<div class="rhead ${r.isFinal ? 'final' : ''}">
     <div class="rno">第${r.no}レース<small> / 全${G.turns}R</small>${r.isFinal ? '<span class="fin">最終！</span>' : ''}</div>
     <div class="rname">${esc(r.name)}</div>
-    <div class="rmeta"><span>${esc(r.dist)}</span><span>${e.icon} ${e.label}</span><span>馬場：${e.going}</span><span class="rtype" style="background:${t.color}">${t.label}</span></div>
+    <div class="rmeta"><span>${r.horses.length}頭立て</span><span>${esc(r.dist)}</span><span>${e.icon} ${e.label}</span><span>馬場：${e.going}</span><span class="rtype" style="background:${t.color}">${t.label}</span></div>
   </div>`;
 }
 function hrow(h, o = {}) {
@@ -216,7 +216,7 @@ function viewCard() {
   render(`
   <div class="scr cardscr">
     ${raceHead()}
-    <div class="rdesc">${t.desc}。単勝オッズと勝率をチェック！</div>
+    <div class="rdesc">${t.desc}。${r.horses.length}頭立て（複勝は${LG.placeRanks(r)}着まで）</div>
     ${G.relief.length ? `<div class="notice">💸 ${G.relief.map(esc).join('・')} はコイン0！ベットのとき、お酒1杯につき ${LG.DEBT_COINS_PER_DRINK} コイン借金できます</div>` : ''}
     <div class="hlist">${r.horses.map((h) => hrow(h, { full: true })).join('')}</div>
     <h3 class="sub">現在のコイン</h3>
@@ -250,7 +250,7 @@ function viewBet(keep) {
   const odds = ready ? LG.betOdds(r, B.tab, B.sel) : 0;
   const prob = ready ? LG.betProb(r, B.tab, B.sel) : 0;
   const total = B.slip.reduce((s, b) => s + b.amount, 0);
-  const guide = B.tab === 'place' ? '2着以内に入る馬をタップ' : n === 1 ? '1着になる馬をタップ' : n === 2 ? '1着 ▶ 2着 の順にタップ' : '1着 ▶ 2着 ▶ 3着 の順にタップ';
+  const guide = B.tab === 'place' ? `${LG.placeRanks(r)}着以内に入る馬をタップ` : n === 1 ? '1着になる馬をタップ' : n === 2 ? '1着 ▶ 2着 の順にタップ' : '1着 ▶ 2着 ▶ 3着 の順にタップ';
   render(`
   <div class="scr bet">
     <header class="bethead">
@@ -261,7 +261,7 @@ function viewBet(keep) {
     <div class="tabs">${Object.keys(BT).map((k) => `<button class="tab ${B.tab === k ? 'on' : ''}" data-act="tab" data-v="${k}">${BT[k].label}</button>`).join('')}</div>
     ${n > 1 ? `<div class="modes"><button class="mode ${multi ? '' : 'on'}" data-act="mode" data-v="single">1点ずつ買う</button><button class="mode ${multi ? 'on' : ''}" data-act="mode" data-v="multi">流し・まとめ買い</button></div>` : ''}
     ${multi ? multiHtml(r, n, remain) : `
-    <div class="guide">${guide}<small>${BT[B.tab].hint}</small></div>
+    <div class="guide">${guide}<small>${B.tab === 'place' ? `${r.horses.length}頭立てなので${LG.placeRanks(r)}着まで的中` : BT[B.tab].hint}</small></div>
     <div class="hlist tight">${r.horses.map((h) => hrow(h, { pick: true, sel: B.sel, n, place: B.tab === 'place' })).join('')}</div>
     <div class="pickbar ${ready ? 'ready' : ''}">
       ${ready ? `<div class="pb-sel">${betText({ type: B.tab, sel: B.sel })}</div><div class="pb-odds"><b>${LG.fmtOdds(odds)}</b>倍<small>的中率 ${(prob * 100).toFixed(prob < 0.01 ? 2 : 1)}%</small></div>`
@@ -436,7 +436,7 @@ function viewPayout(noAnim) {
   <div class="scr payout">
     <header class="bar"><h2>第${r.no}R ${esc(r.name)} 結果</h2></header>
     <section class="card res">${top3}<div class="rests">${rest}</div></section>
-    <section class="card pays"><h3>払い戻し</h3>${pay('win', o.slice(0, 1))}${o.slice(0, LG.PLACE_RANKS).map((n) => pay('place', [n])).join('')}${pay('exacta', o.slice(0, 2))}${pay('trifecta', o.slice(0, 3))}</section>
+    <section class="card pays"><h3>払い戻し</h3>${pay('win', o.slice(0, 1))}${o.slice(0, LG.placeRanks(r)).map((n) => pay('place', [n])).join('')}${pay('exacta', o.slice(0, 2))}${pay('trifecta', o.slice(0, 3))}</section>
     <div class="plist">
       ${G.results.map((x) => {
     const p = G.players[x.idx]; const net = x.after - x.before;
@@ -559,7 +559,8 @@ const actions = {
   },
   fall(el) {
     const k = +el.dataset.pos;
-    B.form[k] = B.form[k].length === 7 ? [] : [1, 2, 3, 4, 5, 6, 7];
+    const all = G.race.horses.map((h) => h.num);
+    B.form[k] = B.form[k].length === all.length ? [] : all;
     viewBet(true);
   },
   mbulk(el) {
@@ -641,7 +642,7 @@ const actions = {
     AU.sfx.coin(2); go();
   },
   startRace() {
-    if (!G.race.order) G.race.order = LG.drawOrder(G.race);
+    if (!G.race.order) { G.race.order = LG.drawOrder(G.race); G.race.cutin = LG.rollCutin(G.race); }
     G.phase = 'race'; save();
     runRace(false);
   },
@@ -706,7 +707,10 @@ modalEl.addEventListener('click', (e) => { if (e.target === modalEl) closeModal(
     G = { v: 1, demo: true, init: 500, turns: 3, players: [{ name: 'テストA', coins: 500, color: PLAYER_COLORS[0] }, { name: 'テストB', coins: 500, color: PLAYER_COLORS[1] }], turn: +qs.get('turn') || 0, types: [qs.get('type') || 'duo', 'solo', 'mixed'], envs: [qs.get('env') || 'day', 'sunset', 'night'], used: [], bets: {}, betPos: 0, relief: [] };
     newRace();
     G.bets = { 0: [{ type: 'win', sel: [1], amount: 100, odds: horse(1).odds }], 1: [{ type: 'exacta', sel: [3, 5], amount: 50, odds: LG.betOdds(G.race, 'exacta', [3, 5]) }] };
+    if (qs.get('n')) { G.race = LG.genRace(G.turn, G.turns, G.types[G.turn], G.envs[G.turn], [], +qs.get('n')); }
     G.race.order = LG.drawOrder(G.race); G.phase = 'race';
+    if (qs.has('esc')) G.race.forceEscape = true;
+    G.race.cutin = qs.get('cutin') ? LG.rollCutin(G.race, qs.get('cutin')) : LG.rollCutin(G.race);
     render('<div class="scr handoff"><button class="btn btn-red big" data-act="rerunRace">デモレース開始</button></div>');
     window.__G = G;
     return;

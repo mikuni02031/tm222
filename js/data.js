@@ -1,6 +1,6 @@
 // 馬・レースのマスターデータ
 
-// 枠色（1〜7番）
+// 馬番ごとの色（1〜10番。8番以降はゲーム独自に1頭1色）
 export const FRAMES = [
   { bg: '#f4f4f4', fg: '#111111', sleeve: '#d92b2b', label: '白' },
   { bg: '#1b1b1b', fg: '#ffffff', sleeve: '#f2c81d', label: '黒' },
@@ -9,6 +9,9 @@ export const FRAMES = [
   { bg: '#f6d21a', fg: '#111111', sleeve: '#1b1b1b', label: '黄' },
   { bg: '#1f9d42', fg: '#ffffff', sleeve: '#f6d21a', label: '緑' },
   { bg: '#f48a1c', fg: '#111111', sleeve: '#22306e', label: '橙' },
+  { bg: '#f58fb8', fg: '#111111', sleeve: '#ffffff', label: '桃' },
+  { bg: '#8a3fd1', fg: '#ffffff', sleeve: '#f6d21a', label: '紫' },
+  { bg: '#19b5b5', fg: '#111111', sleeve: '#1b1b1b', label: '水' },
 ];
 
 export const STYLES = {

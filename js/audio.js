@@ -122,6 +122,16 @@ export const sfx = {
     for (let x = 0; x < dur; x += 0.045) noise(t + x, 0.05, 240, 1.5, 0.12 + 0.2 * (x / dur), 'bandpass');
     noise(t + dur, 0.5, 5000, 0.5, 0.3, 'highpass'); tone(110, t + dur, 0.5, 'sine', 0.4, 60);
   },
+  // 激熱カットイン
+  cutin(rainbow) {
+    if (!ctx) return; const t = ctx.currentTime;
+    noise(t, 0.5, 2400, 0.6, 0.35, 'highpass'); tone(90, t, 0.6, 'sine', 0.5, 45);
+    const seq = rainbow ? [N.C5, N.E5, N.G5, N.C6, N.E5 * 2, N.G5 * 2, N.C6 * 2] : [N.G4, N.C5, N.E5, N.G5];
+    seq.forEach((f, i) => { tone(f, t + 0.08 + i * 0.07, 0.22, 'square', 0.07); tone(f * 2, t + 0.08 + i * 0.07, 0.3, 'triangle', 0.06); });
+    const t2 = t + 0.1 + seq.length * 0.07;
+    [N.C5, N.E5, N.G5, N.C6].forEach((f) => brass(f, t2, rainbow ? 1.3 : 0.9, 0.085));
+    if (rainbow) for (let i = 0; i < 14; i++) tone(2000 + Math.random() * 3000, t2 + i * 0.08, 0.12, 'sine', 0.05);
+  },
   shot() { if (!ctx) return; const t = ctx.currentTime; tone(1318, t, 0.1, 'sine', 0.15); tone(1760, t + 0.08, 0.25, 'sine', 0.15); noise(t, 0.1, 3000, 1, 0.08); },
 };
 

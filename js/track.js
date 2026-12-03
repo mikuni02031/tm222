@@ -396,24 +396,37 @@ export function buildTrack(scene, renderer, lowSpec) {
   const gb = (w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; gate.add(m); return m; };
   const doors = [];
   const zL = (n) => 2.2 + (n - 1) * 1.7;
-  for (let n = 0; n <= 7; n++) {
+  const MAXN = 10;
+  const gbTo = (parent, w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m; };
+  const walls = [], stalls = [];
+  for (let n = 0; n <= MAXN; n++) {
     const z = zL(n + 1) - 0.85;
-    gb(3.9, 0.12, 0.1, -0.3, 2.2, z, gGreen); gb(3.9, 0.9, 0.08, -0.3, 1.15, z, gWhite);
-    gb(0.12, 2.6, 0.12, 1.65, 1.3, z, gGreen); gb(0.12, 2.6, 0.12, -2.2, 1.3, z, gGreen);
+    const g = new THREE.Group(); gate.add(g); walls.push(g);
+    gbTo(g, 3.9, 0.12, 0.1, -0.3, 2.2, z, gGreen); gbTo(g, 3.9, 0.9, 0.08, -0.3, 1.15, z, gWhite);
+    gbTo(g, 0.12, 2.6, 0.12, 1.65, 1.3, z, gGreen); gbTo(g, 0.12, 2.6, 0.12, -2.2, 1.3, z, gGreen);
   }
-  gb(0.5, 0.5, 7 * 1.7 + 0.4, 1.65, 2.75, zL(4), gGreen);
-  gb(0.3, 0.3, 7 * 1.7 + 0.4, -2.2, 2.6, zL(4), gGreen);
-  for (let n = 1; n <= 7; n++) {
+  const beamF = gb(0.5, 0.5, 1, 1.65, 2.75, 0, gGreen);
+  const beamB = gb(0.3, 0.3, 1, -2.2, 2.6, 0, gGreen);
+  for (let n = 1; n <= MAXN; n++) {
     const fr = FRAMES[n - 1];
-    const tex = canvasTex(64, 64, (g) => { g.fillStyle = fr.bg; g.fillRect(0, 0, 64, 64); g.fillStyle = fr.fg; g.font = '900 46px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), 32, 35); }, false);
+    const g = new THREE.Group(); gate.add(g); stalls.push(g);
+    const tex = canvasTex(64, 64, (c) => { c.fillStyle = fr.bg; c.fillRect(0, 0, 64, 64); c.fillStyle = fr.fg; c.font = '900 ' + (n >= 10 ? 38 : 46) + 'px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(n), 32, 35); }, false);
     const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), new THREE.MeshBasicMaterial({ map: tex }));
-    plate.position.set(1.92, 2.75, zL(n)); plate.rotation.y = Math.PI / 2; gate.add(plate);
-    for (const s of [-1, 1]) {
-      const hinge = new THREE.Group(); hinge.position.set(1.72, 0.98, zL(n) + s * 0.8);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.8, 0.78), gWhite); door.position.z = -s * 0.39; door.castShadow = true;
-      hinge.add(door); gate.add(hinge); doors.push({ hinge, s });
+    plate.position.set(1.92, 2.75, zL(n)); plate.rotation.y = Math.PI / 2; g.add(plate);
+    for (const sd of [-1, 1]) {
+      const hinge = new THREE.Group(); hinge.position.set(1.72, 0.98, zL(n) + sd * 0.8);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.8, 0.78), gWhite); door.position.z = -sd * 0.39; door.castShadow = true;
+      hinge.add(door); g.add(hinge); doors.push({ hinge, s: sd });
     }
   }
+  // 出走頭数に合わせてゲートの幅を変える
+  api.setGateSize = (n) => {
+    walls.forEach((g, i) => { g.visible = i <= n; });
+    stalls.forEach((g, i) => { g.visible = i < n; });
+    const len = n * 1.7 + 0.4, zc = 2.2 + (n - 1) * 0.85;
+    beamF.scale.z = len; beamF.position.z = zc; beamB.scale.z = len; beamB.position.z = zc;
+  };
+  api.setGateSize(7);
   world.add(gate);
   let gateOpen = 0, gateTarget = 0;
   api.setGate = (open, instant) => { gateTarget = open ? 1 : 0; if (instant) gateOpen = gateTarget; };

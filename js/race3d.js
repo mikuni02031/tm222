@@ -28,6 +28,7 @@ class RaceView {
         <div class="rc-order"></div>
         <canvas class="rc-map" width="264" height="120"></canvas>
         <div class="rc-intro"></div>
+        <div class="rc-cutin"></div>
         <div class="rc-banner"></div>
         <div class="rc-caption"></div>
         <div class="rc-btns">
@@ -39,7 +40,7 @@ class RaceView {
         <div class="rc-result"></div>
       </div>`;
     const q = (s) => root.querySelector(s);
-    this.el = { canvas: q('.rc-canvas'), title: q('.rc-title'), remain: q('.rc-remain'), order: q('.rc-order'), map: q('.rc-map'), intro: q('.rc-intro'), banner: q('.rc-banner'), caption: q('.rc-caption'), result: q('.rc-result'), btns: q('.rc-btns'), menu: q('.rc-skipmenu') };
+    this.el = { canvas: q('.rc-canvas'), title: q('.rc-title'), remain: q('.rc-remain'), order: q('.rc-order'), map: q('.rc-map'), intro: q('.rc-intro'), banner: q('.rc-banner'), caption: q('.rc-caption'), result: q('.rc-result'), btns: q('.rc-btns'), menu: q('.rc-skipmenu'), cutin: q('.rc-cutin') };
     this.lowSpec = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (window.matchMedia && matchMedia('(pointer:coarse)').matches);
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.el.canvas, antialias: true, powerPreference: 'high-performance' });
     this.pr = Math.min(window.devicePixelRatio || 1, 2);
@@ -100,6 +101,11 @@ class RaceView {
     this.stop();
     this.race = race; this.opts = opts;
     this.plan = buildPlan(race, T.L);
+    const n = this.n = race.horses.length;
+    INTRO.dolly = INTRO.wide + n * 0.74; INTRO.hold = INTRO.dolly + 1.4;   // 頭数ぶん紹介の時間を取る
+    this.track.setGateSize(n);
+    this.cutin = race.cutin || null; this.cutinDone = false; this.freezeT = 0;
+    this.el.cutin.className = 'rc-cutin'; this.el.cutin.innerHTML = '';
     const rng = mulberry32(race.seed ^ 0x5bd1e995);
     this.horses.forEach((h) => { this.scene.remove(h.model.root); this.scene.remove(h.label); h.model.dispose(); h.label.material.dispose(); });
     this.horses = this.plan.horses.map((ph) => {
@@ -199,6 +205,8 @@ class RaceView {
       this.el.intro.classList.remove('show'); this.el.order.classList.add('show');
     }
     this.raceT = t; this.timeScale = 1;
+    if (this.cutin && t > this.cutin.tau * Tw) this.cutinDone = true;
+    this.freezeT = 0; this.el.cutin.className = 'rc-cutin';
     const cues = this.plan.cues;
     while (this.cueIdx < cues.length && cues[this.cueIdx].t < t) this.cueIdx++;
     this.el.caption.classList.remove('show'); this.capT = 0;
@@ -211,6 +219,7 @@ class RaceView {
   skip() {
     if (this.state === 'result') return;
     this.el.menu.classList.remove('show');
+    this.cutinDone = true; this.freezeT = 0; this.el.cutin.className = 'rc-cutin';
     AU.hush(); AU.sfx.stopFanfare(); AU.setAmbience(0, 0.15);
     // ゴール後の状態へ飛ばす
     this.state = 'after'; this.raceT = this.plan.lastFinish + 2.5; this.afterT = 99; this.timeScale = 1; this.goalShown = true;
@@ -286,21 +295,27 @@ class RaceView {
       const slow = lead > L - 13 && this.raceT < second + 0.35;
       const target = slow ? 0.28 : 1;
       this.timeScale += (target - this.timeScale) * Math.min(1, rdt * (slow ? 9 : 3));
-      dtR = rdt * this.timeScale;
+      if (this.freezeT > 0) {
+        // カットイン中: 時間をほぼ止めて見せる
+        this.freezeT -= rdt;
+        dtR = rdt * 0.045;
+        if (this.freezeT <= 0) { this.el.cutin.classList.add('out'); setTimeout(() => { this.el.cutin.className = 'rc-cutin'; }, 320); }
+      } else dtR = rdt * this.timeScale;
       this.raceT += dtR;
     }
     this.placeHorses(this.state === 'intro' ? 0 : this.raceT, this.state === 'intro' ? rdt : dtR);
 
     // 集団の把握
     const sorted = this.horses.slice().sort((a, b) => b.s - a.s);
-    const lead = sorted[0], last = sorted[6];
+    const lead = sorted[0], last = sorted[sorted.length - 1];
     this.leadS = lead.s;
-    const avgS = this.horses.reduce((a, h) => a + h.s, 0) / 7;
+    const avgS = this.horses.reduce((a, h) => a + h.s, 0) / this.horses.length;
     const top3S = (sorted[0].s + sorted[1].s + sorted[2].s) / 3;
     const spread = lead.s - last.s;
     const U0 = T.U0;
 
     if (this.state === 'run') {
+      if (this.cutin && !this.cutinDone && this.raceT >= this.cutin.tau * plan.Tw) { this.cutinDone = true; this.showCutin(); }
       // 実況
       while (this.cueIdx < plan.cues.length && plan.cues[this.cueIdx].t <= this.raceT) {
         const c = plan.cues[this.cueIdx++];
@@ -380,7 +395,7 @@ class RaceView {
   updateCamera(rdt, g) {
     const { lead, sorted, avgS, top3S, spread, U0 } = g;
     const L = T.L, cp = this.cp, lt = this.lt, t = this.real;
-    let shot, width = 20, damp = 6, minV = 8, maxV = 62, pts = null;
+    let shot, width = 20, damp = 6, minV = 8, maxV = 62, pts = null, anchorH = lead;
     const port = (this.aspect || 1) < 1;
     const goal = this.track.goal;
     if (this.state === 'intro') {
@@ -391,39 +406,59 @@ class RaceView {
       } else if (t < INTRO.dolly) {
         shot = 'dolly';
         const k = (t - INTRO.wide) / (INTRO.dolly - INTRO.wide);
-        const d = lerp(1.2, 13.4, k);
+        const d = lerp(1.2, 2.2 + (this.n - 1) * 1.7 + 1.0, k);
         this.P(U0 + 6.6, d, 1.75, cp); this.P(U0 + 0.4, d + 0.25, 1.5, lt); width = 5.2; minV = 20; maxV = 70;
-        const idx = clamp(Math.round((d - 2.2) / 1.7), 0, 6);
+        const idx = clamp(Math.round((d - 2.2) / 1.7), 0, this.n - 1);
         if (idx !== this.introIdx) { this.introIdx = idx; this.showIntroCard(idx + 1); }
       } else {
         shot = 'gatefront';
         const k = (t - INTRO.dolly) / (INTRO.hold - INTRO.dolly);
-        this.P(U0 + lerp(15, 13, k), 7.4, 1.9, cp); this.P(U0, 7.4, 1.5, lt); width = 15;
+        const gc = 2.2 + (this.n - 1) * 0.85;
+        this.P(U0 + lerp(15, 13, k), gc, 1.9, cp); this.P(U0, gc, 1.5, lt); width = this.n * 1.7 + 3.2;
         if (this.introIdx !== 99) { this.introIdx = 99; this.el.intro.innerHTML = '<div class="rc-ready">ゲートイン完了</div>'; }
       }
+    } else if (this.state === 'run' && this.freezeT > 0 && this.cutin) {
+      // カットイン: 対象の馬をアップで
+      shot = 'cutin';
+      const w = this.horses.find((h) => h.ph.num === this.cutin.num);
+      const d = w.ph.latAt(this.raceT);
+      anchorH = w;
+      // 帯に隠れないよう、馬が画面の上寄りに来る向きで撮る
+      this.P(U0 + w.s + 7.5, d - 3.6, 1.6, cp); this.P(U0 + w.s + 0.3, d, port ? 0.2 : 0.7, lt); width = 6.5; minV = 14; damp = 5;
     } else if (this.state === 'run' && this.raceT < this.plan.Tw + 0.01 || (this.state === 'run' && lead.s < L + 14)) {
       const s = lead.s;
+      // 大逃げなどで先頭が大きく離れたら、「逃げる先頭」と「追う集団」を交互に映す
+      const gap12 = sorted[0].s - sorted[1].s;
+      let fS = avgS, fSpread = spread, sub = '';
+      const rest = sorted.slice(1);
+      if (gap12 > 10 && s >= 42) {
+        if (Math.floor(this.real / 3.6) % 2 === 0) { fS = lead.s - 1.5; fSpread = 5; sub = 'L'; }
+        else { fS = rest.reduce((a, h) => a + h.s, 0) / rest.length; fSpread = rest[0].s - rest[rest.length - 1].s; sub = 'P'; anchorH = rest[0]; }
+      }
       if (s < 42) {
         shot = 'start';
-        this.P(U0 + 27, -3.2, 1.15, cp); this.P(U0 + avgS * 0.95 + 1, 6.5, 1.3, lt); width = 15; damp = 10; maxV = 58;
+        this.P(U0 + 27, -3.2, 1.15, cp); this.P(U0 + avgS * 0.95 + 1, (2.2 + (this.n - 1) * 0.85) * 0.9, 1.3, lt); width = 15 + (this.n - 7) * 1.2; damp = 10; maxV = 58;
       } else if (s < 165) {
-        shot = 'back';
-        this.P(U0 + avgS + 8, -11, 2.5, cp); this.P(U0 + avgS + 1.5, 6, 1.25, lt); width = spread + 11;
+        shot = 'back' + sub;
+        this.P(U0 + fS + 8, -11, 2.5, cp); this.P(U0 + fS + 1.5, 6, 1.25, lt); width = fSpread + 11;
       } else if (s < 300) {
-        shot = 'drone';
-        this.P(U0 + avgS - 30, 7.5, 15, cp); this.P(U0 + avgS + 9, 6, 0.5, lt); width = 26; minV = 24;
+        shot = 'drone' + sub;
+        this.P(U0 + fS - 30, 7.5, 15, cp); this.P(U0 + fS + 9, 6, 0.5, lt); width = 26; minV = 24;
       } else if (s < 440) {
-        shot = 'turn';
-        cp.set(-T.A + 12, 6.5, 4); this.P(U0 + avgS + 2, 5, 1.2, lt); width = spread + 13;
+        shot = 'turn' + sub;
+        cp.set(-T.A + 12, 6.5, 4); this.P(U0 + fS + 2, 5, 1.2, lt); width = fSpread + 13;
       } else if (s < 548) {
         shot = 'head';
         this.P(U0 + 632, 9.5, 2.1, cp); this.P(U0 + top3S, 7, 1.3, lt); width = 21; minV = 5;
       } else if (s < 700) {
-        shot = 'stretch';
-        pts = sorted.filter((h, i) => i < 3 && sorted[0].s - h.s < 9);
+        shot = 'stretch' + sub;
+        // 追う集団を映す番では2番手以下の3頭に寄る
+        const grp = sub === 'P' ? rest : sorted;
+        pts = grp.filter((h, i) => i < 3 && grp[0].s - h.s < 9);
+        const gS = pts.reduce((a, h) => a + h.s, 0) / pts.length;
         if (port) maxV = 74;
-        if (port) { this.P(U0 + top3S + 15, -8, 2.9, cp); this.P(U0 + top3S + 0.5, 6, 1.2, lt); }
-        else { this.P(U0 + top3S + 9.5, -11.5, 3.0, cp); this.P(U0 + top3S + 1.2, 6, 1.2, lt); }
+        if (port) { this.P(U0 + gS + 15, -8, 2.9, cp); this.P(U0 + gS + 0.5, 6, 1.2, lt); }
+        else { this.P(U0 + gS + 9.5, -11.5, 3.0, cp); this.P(U0 + gS + 1.2, 6, 1.2, lt); }
       } else if (s < L - 15) {
         shot = 'close';
         const s2 = (sorted[0].s + sorted[1].s) / 2;
@@ -485,9 +520,9 @@ class RaceView {
     }
     v = clamp(v, minV, maxV);
     // 走っている馬に対する相対位置で平滑化（追従ショットが遅れて馬が切れるのを防ぐ）
-    const anchor = (shot === 'winner' ? this.horses.find((h) => h.ph.num === this.plan.horses[0].num) : lead).model.root.position;
+    const anchor = (shot === 'winner' ? this.horses.find((h) => h.ph.num === this.plan.horses[0].num) : anchorH).model.root.position;
     const moving = this.state !== 'intro';
-    const trackCam = shot === 'back' || shot === 'drone' || shot === 'stretch' || shot === 'close' || shot === 'winner';
+    const trackCam = /^(back|drone|stretch|close|winner|cutin)/.test(shot);
     const tv = this._v;
     if (shot !== this.shot) {
       this.shot = shot; this.cpS.copy(cp); this.ltS.copy(lt); this.fovS = v;
@@ -501,13 +536,28 @@ class RaceView {
     this.focus.copy(this.ltS); this.focus.y = 0;
     this.camera.position.copy(this.cpS);
     // 近接ショットは手持ち風の揺れ
-    if (shot === 'stretch' || shot === 'close' || shot === 'start' || shot === 'winner') {
+    if (/^(stretch|close|start|winner)/.test(shot)) {
       const a = shot === 'close' ? 0.035 : 0.02;
       this.camera.position.x += Math.sin(t * 13.1) * a; this.camera.position.y += Math.sin(t * 17.3 + 1) * a;
     }
     this.fov = this.fovS;
     this.camera.fov = this.fovS; this.camera.updateProjectionMatrix();
     this.camera.lookAt(this.ltS);
+  }
+
+  // 激熱カットイン（虹 / 金）
+  showCutin() {
+    const ci = this.cutin, rainbow = ci.kind === 'rainbow';
+    const h = this.race.horses.find((x) => x.num === ci.num); const f = FRAMES[ci.num - 1];
+    this.freezeT = rainbow ? 2.9 : 2.5;
+    this.el.caption.classList.remove('show'); this.capT = 0;
+    this.el.cutin.innerHTML = `<div class="ci-flash"></div><div class="ci-rays"></div><div class="ci-edge"></div>
+      <div class="ci-band"><div class="ci-top">${rainbow ? '超激アツ！！' : '激アツ！'}</div>
+        <div class="ci-main"><i style="background:${f.bg};color:${f.fg}">${ci.num}</i><b>${esc(h.name)}</b></div>
+        <div class="ci-sub">${rainbow ? '🌈 これは鉄板！！' : '👑 勝負気配！'}</div></div>`;
+    this.el.cutin.className = 'rc-cutin show ' + (rainbow ? 'ci-rainbow' : 'ci-gold');
+    AU.hush(); AU.sfx.cutin(rainbow);
+    AU.say(rainbow ? `${h.name}、これは激アツだ！` : `${h.name}、手応え十分！`, 5);
   }
 
   showIntroCard(num) {
@@ -546,7 +596,7 @@ class RaceView {
       row.style.transform = `translateY(${i * rowH}px)`;
       row.classList.toggle('lead', i === 0);
     });
-    this.el.order.style.height = rowH * 7 + 'px';
+    this.el.order.style.height = rowH * this.horses.length + 'px';
     const rem = Math.max(0, 1 - this.leadS / T.L) * this.nominal;
     this.el.remain.innerHTML = this.goalShown ? '' : rem > 100 ? `残り <b>${Math.ceil(rem / 100) * 100}</b>m` : '<b>ゴール前！</b>';
   }
