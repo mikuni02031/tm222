@@ -1,9 +1,6 @@
-# パーティーゲーム 🍻
-
-スマホ1台をみんなで回して遊ぶゲーム集。ビルド不要の静的サイトなので GitHub Pages にそのまま置けます。
-いま入っているのは **競馬パーティー 🏇**（3D競馬ベッティングゲーム）です。
-
 # 競馬パーティー 🏇
+
+スマホ1台をみんなで回して遊ぶ、3D競馬ベッティングゲーム。ビルド不要の静的サイトなので GitHub Pages にそのまま置けます。
 
 ## あそびかた
 
@@ -30,36 +27,20 @@
 - 帳簿は localStorage / IndexedDB / Cache Storage / Cookie の4か所に保存し、どれかが残っていれば自動復元。
   ブラウザの「サイトデータを全消去」には勝てないので、帳簿画面の「バックアップコード」も用意
 
-## フォルダ構成
+## ファイル構成
 
-ゲームごとにフォルダを分け、複数のゲームで使うものは共通の場所に置いています。
-
-```
-index.html            ゲーム選択ページ（トップ）
-shared/               全ゲーム共通
-  storage.js            お酒帳簿の保存（どのゲームからも同じ帳簿を読み書き）
-vendor/               共通ライブラリ
-  three.module.min.js   three.js r160（MIT License）
-keiba/                競馬パーティー
-  index.html
-  manifest.webmanifest
-  css/style.css         画面
-  js/main.js            ゲーム進行・UI
-  js/logic.js           オッズ生成・着順抽選・払い戻し
-  js/raceplan.js        着順に合わせたレース展開と実況の台本
-  js/race3d.js          3Dレースのカメラワーク・HUD
-  js/track.js           競馬場の3Dモデル（コードで生成）
-  js/horse.js           馬・騎手の3Dモデル（コードで生成）
-  js/post.js            映像の仕上げ（背景ボケ・グロー・色調整）。重い端末では自動でオフ
-  js/audio.js           効果音（WebAudio合成）と実況の読み上げ
-  js/data.js            馬・レースのデータ
-```
-
-### ゲームを増やすとき
-
-1. `keiba/` と同じ階層に新しいフォルダ（例: `bomb/`）を作り、その中に `index.html` を置く
-2. トップの `index.html` の `GAMES` に1行足す
-3. お酒を記録するなら `shared/storage.js` を読み込む（`addDrinks(名前, 杯数, メモ)` で帳簿に加算）
+| パス | 内容 |
+| --- | --- |
+| `index.html` / `css/style.css` | 画面 |
+| `js/main.js` | ゲーム進行・UI |
+| `js/logic.js` | オッズ生成・着順抽選・払い戻し |
+| `js/raceplan.js` | 着順に合わせたレース展開と実況の台本 |
+| `js/race3d.js` | 3Dレースのカメラワーク・HUD |
+| `js/track.js` / `js/horse.js` | 競馬場と馬・騎手の3Dモデル（すべてコードで生成） |
+| `js/post.js` | 映像の仕上げ（背景ボケ・グロー・色調整）。重い端末では自動でオフ、レース画面の「✨高画質 / ⚡軽量」で切り替え可 |
+| `js/audio.js` | 効果音（WebAudio合成）と実況の読み上げ |
+| `js/storage.js` | お酒帳簿の保存 |
+| `vendor/three.module.min.js` | three.js r160（MIT License） |
 
 ## ローカルで動かす
 
@@ -67,6 +48,6 @@ keiba/                競馬パーティー
 python .claude/devserver.py 8766
 ```
 
-`http://localhost:8766/` を開く（競馬は `http://localhost:8766/keiba/`）。競馬は `?demo=1` を付けるとレース演出だけをすぐ確認できます（`&env=day|sunset|night|rain`、`&type=solo|duo|…`）。
+`http://localhost:8766/` を開く。`?demo=1` を付けるとレース演出だけをすぐ確認できます（`&env=day|sunset|night|rain`、`&type=solo|duo|…`）。
 
 お酒は20歳になってから。無理せず楽しく！

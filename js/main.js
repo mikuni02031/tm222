@@ -1,7 +1,7 @@
 // ゲーム進行とUI
 import { FRAMES, STYLES, FORMS, RACE_TYPES, ENVS, PLAYER_COLORS, COAT_LABEL, KIND_LABEL } from './data.js';
 import * as LG from './logic.js';
-import * as ST from '../../shared/storage.js';
+import * as ST from './storage.js';
 import * as AU from './audio.js';
 
 const app = document.getElementById('app');
@@ -72,7 +72,6 @@ function viewTitle() {
       ${saved && saved.phase && saved.phase !== 'final' ?`<button class="btn btn-green" data-act="resume">つづきから（第${saved.turn + 1}レース）</button>` : ''}
       <button class="btn" data-act="toLedger">🍶 お酒帳簿${owed ? `<span class="pill">未消化 ${owed}杯</span>` : ''}</button>
       <button class="btn btn-ghost" data-act="howto">あそびかた</button>
-      <a class="btn btn-ghost sm" href="../">‹ ゲーム一覧へ</a>
     </div>
     <div class="foot">お酒は20歳になってから。無理せず楽しく！</div>
   </div>`);

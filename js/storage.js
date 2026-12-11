@@ -1,9 +1,9 @@
-// お酒帳簿の永続化（全ゲーム共通。どのゲームから呼んでも同じ帳簿を読み書きする）。
+// お酒帳簿の永続化。
 // localStorage / IndexedDB / Cache Storage / Cookie の4か所に同じ内容を書き、
 // 読み込み時は一番新しいものを採用して残りを修復する（どれか1つでも残っていれば復元できる）。
 const KEY = 'keibaParty.ledger.v1';
 const DB_NAME = 'keibaParty', STORE = 'kv';
-const CACHE_NAME = 'keibaParty-ledger', CACHE_URL = new URL('../__ledger.json', import.meta.url).href;
+const CACHE_NAME = 'keibaParty-ledger', CACHE_URL = './__ledger.json';
 const COOKIE = 'kp_ledger';
 
 const empty = () => ({ rev: 0, updatedAt: 0, people: {}, history: [] });

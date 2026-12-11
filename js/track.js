@@ -1,5 +1,5 @@
 // 競馬場: コース形状・芝・ラチ・スタンド・観客・ゲート・空・天候
-import * as THREE from '../../vendor/three.module.min.js';
+import * as THREE from '../vendor/three.module.min.js';
 import { FRAMES } from './data.js';
 
 export const T = (() => {

@@ -1,5 +1,5 @@
 // 3Dレース演出: カメラワーク・スローモーション・HUD・実況
-import * as THREE from '../../vendor/three.module.min.js';
+import * as THREE from '../vendor/three.module.min.js';
 import { T, pathAt, headingOf, buildTrack } from './track.js';
 import { Horse } from './horse.js';
 import { FRAMES, RACE_TYPES, ENVS, STYLES } from './data.js';

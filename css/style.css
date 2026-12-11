@@ -27,7 +27,6 @@ i { font-style: normal; }
 .btn-green { background: linear-gradient(180deg, #4bd97a, #1f9d42); color: #052a10; border-color: #9af0b6; box-shadow: 0 4px 0 #0e5a24; }
 .btn-red { background: linear-gradient(180deg, #ff6b6e, #d9272b); color: #fff; border-color: #ffb3b5; box-shadow: 0 4px 0 #7d1114; }
 .btn-ghost { background: transparent; box-shadow: none; color: var(--mut); }
-a.btn { text-decoration: none; }
 .pill { background: var(--red); color: #fff; font-size: 12px; padding: 2px 9px; border-radius: 99px; }
 .stack { display: flex; flex-direction: column; gap: 10px; }
 .row2 { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
