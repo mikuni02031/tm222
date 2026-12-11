@@ -142,7 +142,7 @@ function tryBuild(race, L, attempt) {
       const s = sAt(t);
       const gate = 2.2 + (num - 1) * 1.7;
       const run = 1.3 + (num - 1) * 1.25;
-      const str = 1.6 + (num - 1) * (1.45 + wide * 0.1) + wide;
+      const str = 1.6 + (num - 1) * (1.2 + wide * 0.1) + wide;
       let d = lerp(gate, run, ss((s - 12) / 120));
       d = lerp(d, str, ss((s - (L - 300)) / 110));
       return d + Math.sin(t * lf + lw) * 0.12 * ss(s / 40);

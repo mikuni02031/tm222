@@ -642,7 +642,7 @@ const actions = {
     AU.sfx.coin(2); go();
   },
   startRace() {
-    if (!G.race.order) { G.race.order = LG.drawOrder(G.race); G.race.cutin = LG.rollCutin(G.race); }
+    if (!G.race.order) G.race.order = LG.drawOrder(G.race);
     G.phase = 'race'; save();
     runRace(false);
   },
@@ -710,7 +710,6 @@ modalEl.addEventListener('click', (e) => { if (e.target === modalEl) closeModal(
     if (qs.get('n')) { G.race = LG.genRace(G.turn, G.turns, G.types[G.turn], G.envs[G.turn], [], +qs.get('n')); }
     G.race.order = LG.drawOrder(G.race); G.phase = 'race';
     if (qs.has('esc')) G.race.forceEscape = true;
-    G.race.cutin = qs.get('cutin') ? LG.rollCutin(G.race, qs.get('cutin')) : LG.rollCutin(G.race);
     render('<div class="scr handoff"><button class="btn btn-red big" data-act="rerunRace">デモレース開始</button></div>');
     window.__G = G;
     return;

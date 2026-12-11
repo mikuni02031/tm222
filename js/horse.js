@@ -96,6 +96,27 @@ function capsule(p0, p1, r0, r1, color, seg = 8) {
   const s1 = new THREE.SphereGeometry(r1, seg, 6); s1.translate(p1[0], p1[1], p1[2]); parts.push(paint(s1, color));
   return merge(parts);
 }
+// 軸方向に2色の縞が入ったカプセル（勝負服の柄）
+function bandedCapsule(p0, p1, r0, r1, colA, colB, bands, seg = 10) {
+  _v0.set(p0[0], p0[1], p0[2]); _v1.set(p1[0], p1[1], p1[2]);
+  const dir = _v1.clone().sub(_v0); const len = dir.length(); dir.normalize();
+  _q.setFromUnitVectors(_up, dir);
+  const cyl = new THREE.CylinderGeometry(r1, r0, len, seg, bands, true).toNonIndexed();
+  const pos = cyl.attributes.position, n = pos.count;
+  const col = new Float32Array(n * 3);
+  const A = new THREE.Color(colA), B = new THREE.Color(colB);
+  for (let i = 0; i < n; i += 3) {
+    const y = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+    const c = Math.floor((y / len + 0.5) * bands) % 2 === 0 ? A : B;
+    for (let k = 0; k < 3; k++) { col[(i + k) * 3] = c.r; col[(i + k) * 3 + 1] = c.g; col[(i + k) * 3 + 2] = c.b; }
+  }
+  cyl.setAttribute('color', new THREE.BufferAttribute(col, 3)); cyl.deleteAttribute('uv');
+  _m.compose(_v0.clone().add(_v1).multiplyScalar(0.5), _q, new THREE.Vector3(1, 1, 1));
+  cyl.applyMatrix4(_m);
+  const s0 = new THREE.SphereGeometry(r0, seg, 6); s0.translate(p0[0], p0[1], p0[2]);
+  const s1 = new THREE.SphereGeometry(r1, seg, 6); s1.translate(p1[0], p1[1], p1[2]);
+  return merge([cyl, paint(s0, A), paint(s1, bands % 2 ? A : B)]);
+}
 function ball(p, r, color, sx = 1, sy = 1, sz = 1, seg = 10) {
   const s = new THREE.SphereGeometry(r, seg, 8); s.scale(sx, sy, sz); s.translate(p[0], p[1], p[2]);
   return paint(s, color);
@@ -242,7 +263,7 @@ export function numberTexture(num, frame, round = false) {
 
 let sharedMat = null;
 function coatMaterial() {
-  if (!sharedMat) sharedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.48, metalness: 0.0 });
+  if (!sharedMat) sharedMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.0, envMapIntensity: 0.85 });
   return sharedMat;
 }
 
@@ -256,6 +277,10 @@ export class Horse {
     const mat = coatMaterial();
     const blaze = coat !== 'white' && coat !== 'grey' && rng() < 0.45;
     const socks = [0, 1, 2, 3].map(() => coat !== 'white' && coat !== 'grey' && rng() < 0.3);
+    // バンテージ（脚に巻く布）とブリンカー（目隠しのフード）は一部の馬だけ
+    const bandage = rng() < 0.32 ? new THREE.Color([0xf2f0ea, 0xc8102e, 0x1b4fd6, 0xf2c81d, 0x111111][Math.floor(rng() * 5)]) : null;
+    const blinker = rng() < 0.28;
+    const tack = new THREE.Color(0x1a1410), metal = new THREE.Color(0xb9bec6);
     this.stride = 6.8 * lerp(0.96, 1.04, rng());
     this.phase = rng();
     this.mirror = rng() < 0.5;
@@ -318,8 +343,30 @@ export class Horse {
     this.neck = piv(this.body, NECK_P[0] - px, NECK_P[1] - py);
     const ng = [];
     ng.push(loft([R(-0.2, -0.03, 0.25, 0.27, 0.17), R(0.05, 0, 0.215, 0.25, 0.155), R(0.3, 0, 0.17, 0.2, 0.125), R(0.55, 0.01, 0.14, 0.16, 0.1), R(0.76, 0.02, 0.12, 0.13, 0.086), R(0.9, 0.025, 0.1, 0.1, 0.07)], 12, (i, sn) => shade(body, 0.86 + 0.14 * (sn * 0.5 + 0.5))));
-    ng.push(loft([R(-0.02, 0.2, 0.03, 0.03, 0.015), R(0.1, 0.235, 0.06, 0.04, 0.028), R(0.32, 0.19, 0.065, 0.04, 0.03), R(0.56, 0.165, 0.06, 0.04, 0.028), R(0.78, 0.15, 0.055, 0.03, 0.026), R(0.9, 0.13, 0.03, 0.02, 0.015)], 8, () => mane));
+    ng.push(loft([R(-0.02, 0.2, 0.025, 0.03, 0.015), R(0.1, 0.232, 0.04, 0.04, 0.026), R(0.32, 0.188, 0.042, 0.04, 0.028), R(0.56, 0.163, 0.04, 0.04, 0.026), R(0.78, 0.148, 0.036, 0.03, 0.024), R(0.9, 0.13, 0.02, 0.02, 0.015)], 8, () => mane));
     mk(merge(ng), this.neck);
+    // たてがみの房: 走行中は後ろへなびき、停止中は首の横に垂れる（2種類を切り替え）
+    const strands = (fly) => {
+      const parts = [];
+      for (let i = 0; i < 9; i++) {
+        const x0 = 0.03 + i * 0.105 + rng() * 0.03, y0 = 0.235 - 0.115 * x0;
+        const len = (fly ? 0.2 : 0.17) + rng() * 0.07;
+        let dx = fly ? -0.8 + rng() * 0.16 : -0.72 + rng() * 0.1, dy = fly ? 0.42 + rng() * 0.22 : -0.62 + rng() * 0.1;
+        const dl = Math.hypot(dx, dy); dx /= dl; dy /= dl;
+        const sag = fly ? 0.025 : 0;
+        const g = loft([
+          { x: x0, y: y0, rt: 0.022, rb: 0.022, rz: 0.012 },
+          { x: x0 + dx * len * 0.45, y: y0 + dy * len * 0.45 + sag, rt: 0.03, rb: 0.03, rz: 0.014 },
+          { x: x0 + dx * len * 0.8, y: y0 + dy * len * 0.8 + sag * 0.6, rt: 0.022, rb: 0.022, rz: 0.011 },
+          { x: x0 + dx * len, y: y0 + dy * len, rt: 0.006, rb: 0.006, rz: 0.004 },
+        ], 5, () => mane);
+        g.translate(0, 0, fly ? (i % 2 ? 0.016 : -0.016) : 0.158 - 0.08 * x0);
+        parts.push(g);
+      }
+      return merge(parts);
+    };
+    this.maneFly = mk(strands(true), this.neck);
+    this.maneRest = mk(strands(false), this.neck);
 
     // 頭
     this.head = piv(this.neck, NECK_LEN, 0.03);
@@ -338,7 +385,22 @@ export class Horse {
     }
     hg.push(loft([R(0.365, -0.016, 0.086, 0.103, 0.076), R(0.375, -0.016, 0.092, 0.11, 0.082), R(0.395, -0.017, 0.09, 0.107, 0.08), R(0.405, -0.017, 0.082, 0.098, 0.072)], 10, () => TMP.set(0x15100c)));
     hg.push(loft([R(-0.08, 0.1, 0.03, 0.02, 0.03), R(0.0, 0.125, 0.035, 0.02, 0.04), R(0.1, 0.11, 0.02, 0.012, 0.025)], 6, () => mane));
+    if (blinker) {
+      const hood = new THREE.Color(frame.bg);
+      hg.push(loft([R(-0.1, 0, 0.094, 0.104, 0.085), R(0.02, 0, 0.122, 0.157, 0.112), R(0.16, -0.01, 0.112, 0.157, 0.107), R(0.25, -0.013, 0.1, 0.132, 0.094)], 12, () => hood));
+    }
+    for (const sd of [1, -1]) {
+      hg.push(ball([0.603, -0.012, 0.027 * sd], 0.013, 0x070605, 1, 0.8, 0.8, 6));        // 鼻孔
+      hg.push(ball([0.128, 0.058, 0.114 * sd], 0.0075, 0xffffff, 1, 1, 1, 5));             // 目の光
+      if (blinker) hg.push(ball([0.115, 0.05, 0.118 * sd], 0.04, 0x0b0b0b, 0.9, 1, 0.45, 8)); // ブリンカーのカップ
+      hg.push(capsule([0.39, -0.02, 0.083 * sd], [0.04, 0.075, 0.108 * sd], 0.008, 0.008, tack, 5)); // 頬革
+      hg.push(ball([0.47, -0.07, 0.068 * sd], 0.016, metal, 1, 1, 0.6, 8));               // ハミ環
+    }
+    hg.push(capsule([0.0, 0.118, -0.095], [0.0, 0.118, 0.095], 0.008, 0.008, tack, 5));   // 額革
     mk(merge(hg), this.head);
+    // 手綱（ハミから騎手の手元へ。姿勢に合わせて向きと長さを変える）
+    this.reins = piv(this.head, 0.47, -0.07);
+    mk(merge([capsule([0, 0, 0.066], [-0.925, 0, 0.1], 0.007, 0.007, tack, 5), capsule([0, 0, -0.066], [-0.925, 0, -0.1], 0.007, 0.007, tack, 5)]), this.reins);
 
     // 尻尾
     this.tail = [];
@@ -367,7 +429,7 @@ export class Horse {
         L.p0 = piv(this.body, FRONT_P[0] - px, FRONT_P[1] - py, FRONT_P[2] * s);
         mk(limb([[0.04, 0.09, 0.1, 0.07], [0, 0.13, 0.15, 0.1], [-0.25, 0.11, 0.12, 0.085], [-0.5, 0.066, 0.07, 0.06], [-0.7, 0.05, 0.05, 0.048], [-0.76, 0.056, 0.052, 0.052]], (i) => TMP.copy(body).lerp(point, i >= 4 ? 0.9 : i === 3 ? 0.45 : 0)), L.p0);
         L.p1 = piv(L.p0, 0, -FL[0]);
-        mk(limb([[0.02, 0.05], [0, 0.054], [-0.14, 0.037, 0.039, 0.033], [-0.27, 0.038, 0.04, 0.036], [-0.3, 0.044]], () => (sock ? TMP.copy(point).lerp(WHITE, 0.0) : point)), L.p1);
+        mk(limb([[0.02, 0.05], [0, 0.054], [-0.14, 0.037, 0.039, 0.033], [-0.27, 0.038, 0.04, 0.036], [-0.3, 0.044]], () => bandage || point), L.p1);
         L.p2 = piv(L.p1, 0, -FL[1]);
         mk(limb([[0.02, 0.04], [0, 0.044], [-0.1, 0.038], [-0.13, 0.052, 0.05, 0.05], [-0.22, 0.07, 0.058, 0.062]], (i) => (i >= 3 ? hoofC : sock ? WHITE : point)), L.p2);
       } else {
@@ -376,7 +438,7 @@ export class Horse {
         L.p1 = piv(L.p0, 0, -HL[0]);
         mk(limb([[0.03, 0.08], [0, 0.092, 0.088, 0.072], [-0.23, 0.066, 0.06, 0.052], [-0.42, 0.048, 0.048, 0.044], [-0.46, 0.054, 0.056, 0.048]], (i) => TMP.copy(body).lerp(point, i >= 3 ? 0.9 : i === 2 ? 0.4 : 0)), L.p1);
         L.p2 = piv(L.p1, 0, -HL[1]);
-        mk(limb([[0.02, 0.05], [0, 0.054], [-0.17, 0.038, 0.04, 0.034], [-0.31, 0.04, 0.042, 0.037], [-0.34, 0.046]], () => point), L.p2);
+        mk(limb([[0.02, 0.05], [0, 0.054], [-0.17, 0.038, 0.04, 0.034], [-0.31, 0.04, 0.042, 0.037], [-0.34, 0.046]], () => bandage || point), L.p2);
         L.p3 = piv(L.p2, 0, -HL[2]);
         mk(limb([[0.02, 0.04], [0, 0.044], [-0.09, 0.038], [-0.12, 0.052, 0.05, 0.05], [-0.2, 0.07, 0.058, 0.062]], (i) => (i >= 3 ? hoofC : sock ? WHITE : point)), L.p3);
       }
@@ -387,16 +449,19 @@ export class Horse {
     // 騎手の上半身
     this.jock = piv(this.body, HX, HY);
     const jg = [];
-    jg.push(capsule([0, 0, 0], [0.5, 0.14, 0], 0.15, 0.17, silk, 10));
+    // 馬番ごとに柄を変える（縞・無地）
+    const hoops = num % 2 === 1;
+    jg.push(hoops ? bandedCapsule([0, 0, 0], [0.5, 0.14, 0], 0.15, 0.17, silk, sleeve, 5, 10) : capsule([0, 0, 0], [0.5, 0.14, 0], 0.15, 0.17, silk, 10));
     const cap = new THREE.Color(frame.bg);
     jg.push(ball([0.655, 0.275, 0], 0.115, cap, 1.08, 1, 1));
     jg.push(ball([0.7, 0.225, 0], 0.088, skin));
     jg.push(ball([0.745, 0.25, 0], 0.07, 0x101418, 0.5, 0.42, 1.15));
+    jg.push(ball([0.655, 0.275, 0], 0.119, 0xf4f4f0, 1.08, 0.2, 1.01));   // ヘルメットの帯
     const peak = new THREE.BoxGeometry(0.1, 0.012, 0.16); peak.rotateZ(-0.25); peak.translate(0.775, 0.285, 0);
     jg.push(paint(peak, cap));
     for (const s of [1, -1]) {
       jg.push(capsule([0.48, 0.1, 0.17 * s], [0.56, -0.15, 0.22 * s], 0.065, 0.055, sleeve));
-      jg.push(capsule([0.56, -0.15, 0.22 * s], [0.84, -0.2, 0.1 * s], 0.055, 0.045, sleeve));
+      jg.push(hoops ? capsule([0.56, -0.15, 0.22 * s], [0.84, -0.2, 0.1 * s], 0.055, 0.045, sleeve) : bandedCapsule([0.56, -0.15, 0.22 * s], [0.84, -0.2, 0.1 * s], 0.055, 0.045, sleeve, silk, 4, 8));
       jg.push(ball([0.87, -0.205, 0.1 * s], 0.05, 0xf4f4f0));
     }
     jg.push(capsule([0.87, -0.2, 0.1], [0.55, -0.42, 0.3], 0.012, 0.008, 0x111111, 5));
@@ -448,6 +513,9 @@ export class Horse {
     const headG = -70 + dr * 3 + 4 * nod;
     const headS = -96 + 4 * Math.sin(t * 1.3 + 1);
     this.head.rotation.z = lerp(headS, headG, e) * D2R;
+    this.reins.rotation.z = lerp(48, 30.2, e) * D2R; this.reins.scale.x = lerp(0.73, 1, e);
+    const flying = e > 0.45;
+    if (this.maneFly.visible !== flying) { this.maneFly.visible = flying; this.maneRest.visible = !flying; }
     // 尻尾
     for (let k = 0; k < 5; k++) {
       const g = (k === 0 ? 16 : 7) + 9 * Math.sin(two * ph * 1 - k * 0.9 + 1) + 3 * Math.sin(t * 5 - k);

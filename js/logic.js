@@ -56,7 +56,7 @@ const ROLE_TOP = {
   mixed: [], chaos: [], dream: [],
 };
 const ROLE_FILL = { solo: [72, 93], duo: [72, 92], trio: [72, 91], normal: [72, 92], mixed: [90, 96], chaos: [84, 91], dream: [97, 100] };
-export const MIN_HORSES = 7, MAX_HORSES = 10;
+export const MIN_HORSES = 7, MAX_HORSES = 8;
 
 // 人気順の勝率テンプレート
 function tailProbs(mass, n, r, cap) {
@@ -109,7 +109,7 @@ function genProbs(type, n) {
 function rollForm() { return weighted(FORMS, (f) => f.w); }
 
 export function genRace(turn, totalTurns, type, env, usedIds, forceN) {
-  // 出走頭数は 7〜10頭でランダム
+  // 出走頭数は 7〜8頭でランダム
   const n = Math.max(MIN_HORSES, Math.min(MAX_HORSES, forceN || rint(MIN_HORSES, MAX_HORSES)));
   const roles = ROLE_TOP[type].concat(Array.from({ length: n - ROLE_TOP[type].length }, () => ROLE_FILL[type])).map((r) => ({ min: r[0], max: r[1] }));
   const used = new Set(usedIds || []);
@@ -237,16 +237,6 @@ export function settle(race, betsByPlayer, players) {
     const payout = bets.reduce((s, b) => s + b.pay, 0);
     return { idx, before: pl.coins, staked, payout, after: pl.coins - staked + payout, bets };
   });
-}
-
-// 激熱カットイン（たまに）: 虹は1着確定、金は高確率で1着。着順が決まった後に抽選する
-export const CUTIN_RATE = { rainbow: 0.05, gold: 0.12, goldHit: 0.85 };
-export function rollCutin(race, force) {
-  const r = Math.random();
-  const kind = force || (r < CUTIN_RATE.rainbow ? 'rainbow' : r < CUTIN_RATE.rainbow + CUTIN_RATE.gold ? 'gold' : null);
-  if (!kind) return null;
-  const hit = kind === 'rainbow' || Math.random() < CUTIN_RATE.goldHit;
-  return { kind, num: hit ? race.order[0] : race.order[1], tau: rnd(0.55, 0.61) };
 }
 
 export function fmtOdds(o) { return o.toFixed(1); }

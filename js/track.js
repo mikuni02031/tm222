@@ -124,6 +124,13 @@ export function buildTrack(scene, renderer, lowSpec) {
       }`,
   }));
   sky.frustumCulled = false; sky.renderOrder = -10; scene.add(sky);
+  // 空を映り込みとして使う（馬の毛ヅヤ・ゲートや池の反射）
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(sky.geometry, sky.material));
+  const envGround = new THREE.Mesh(new THREE.CircleGeometry(2300, 24), new THREE.MeshBasicMaterial({ color: 0x4c8a34 }));
+  envGround.rotation.x = -Math.PI / 2; envGround.position.y = -4; envScene.add(envGround);
+  let envRT = null;
 
   // 雲
   const cloudTex = canvasTex(256, 128, (g, w, h) => {
@@ -167,14 +174,23 @@ export function buildTrack(scene, renderer, lowSpec) {
   const ground = new THREE.Mesh(new THREE.CircleGeometry(2400, 48), groundMat);
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.06; world.add(ground);
 
-  const turfTex = canvasTex(512, 512, (g, w, h) => {
+  const turfTex = canvasTex(1024, 1024, (g, w, h) => {
     g.fillStyle = '#3f9431'; g.fillRect(0, 0, w / 2, h);
     g.fillStyle = '#358728'; g.fillRect(w / 2, 0, w / 2, h);
-    speckle(g, w, h, 16000, ['#2f7d24', '#4aa53a', '#3a8c2c', '#55b043', '#2a7120'], 2);
+    speckle(g, w, h, 60000, ['#2f7d24', '#4aa53a', '#3a8c2c', '#55b043', '#2a7120'], 1.6);
+    // 芝目（短い縦の筋）
+    for (let i = 0; i < 26000; i++) {
+      g.strokeStyle = ['#2c7622', '#4fae3e', '#63bd4e', '#276b1d'][(Math.random() * 4) | 0];
+      g.globalAlpha = 0.18 + Math.random() * 0.3; g.lineWidth = 1;
+      const x = Math.random() * w, y = Math.random() * h, l = 4 + Math.random() * 9;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y + l); g.stroke();
+    }
+    g.globalAlpha = 1;
     const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, 'rgba(60,40,10,0.16)'); gr.addColorStop(0.12, 'rgba(60,40,10,0)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    gr.addColorStop(0, 'rgba(60,40,10,0.18)'); gr.addColorStop(0.1, 'rgba(60,40,10,0)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
   });
+  turfTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const turfMat = new THREE.MeshLambertMaterial({ map: turfTex });
   const turf = new THREE.Mesh(ribbon(-1.2, W + 0.8, 0, 0, LAP, 2.5, 24), turfMat);
   turf.receiveShadow = true; world.add(turf);
@@ -206,7 +222,7 @@ export function buildTrack(scene, renderer, lowSpec) {
   pathAt(FIN, 0, p);
   const goalX = p.x, goalZ = p.z;
   const lineTex = canvasTex(8, 8, (g) => { g.fillStyle = '#fff'; g.fillRect(0, 0, 8, 8); });
-  const line = new THREE.Mesh(new THREE.PlaneGeometry(0.28, W), new THREE.MeshBasicMaterial({ map: lineTex, transparent: true, opacity: 0.75 }));
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(0.28, W), new THREE.MeshBasicMaterial({ map: lineTex, color: 0xe9efe4 }));
   line.rotation.x = -Math.PI / 2; line.position.set(goalX, 0.02, goalZ + W / 2); world.add(line);
   const goalTex = canvasTex(256, 128, (g, w, h) => {
     g.fillStyle = '#c8102e'; g.fillRect(0, 0, w, h);
@@ -439,6 +455,7 @@ export function buildTrack(scene, renderer, lowSpec) {
   const rainGeo = new THREE.BufferGeometry(); rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
   const rain = new THREE.LineSegments(rainGeo, new THREE.LineBasicMaterial({ color: 0xdfe8f2, transparent: true, opacity: 0.38, fog: false }));
   rain.frustumCulled = false; rain.visible = false; scene.add(rain);
+  api.overlay = [rain];
 
   // ── 紙吹雪 ──
   const NC = 500;
@@ -476,6 +493,13 @@ export function buildTrack(scene, renderer, lowSpec) {
     glows.forEach((g) => { g.visible = !!e.night; });
     glassMat.emissiveIntensity = e.night ? 0.9 : key === 'sunset' ? 0.25 : 0;
     rain.visible = !!e.rain;
+    try {
+      envGround.material.color.set(0x4c8a34).multiply(new THREE.Color(e.turf)).multiplyScalar(e.night ? 0.25 : 0.8);
+      const next = pmrem.fromScene(envScene, 0.03, 1, 6000);
+      scene.environment = next.texture;
+      if (envRT) envRT.dispose();
+      envRT = next;
+    } catch (err) { scene.environment = null; }
     pond.material.color.set(e.night ? 0x14284a : key === 'sunset' ? 0xc98a66 : 0x3f86b8);
   };
 

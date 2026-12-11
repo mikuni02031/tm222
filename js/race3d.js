@@ -1,16 +1,45 @@
 // 3Dレース演出: カメラワーク・スローモーション・HUD・実況
 import * as THREE from '../vendor/three.module.min.js';
 import { T, pathAt, headingOf, buildTrack } from './track.js';
-import { Horse, numberTexture } from './horse.js';
+import { Horse } from './horse.js';
 import { FRAMES, RACE_TYPES, ENVS, STYLES } from './data.js';
 import { buildPlan, mulberry32 } from './raceplan.js';
 import * as AU from './audio.js';
+import { Post, patchDepthAlpha } from './post.js';
+
+patchDepthAlpha();     // マテリアルが作られる前に適用しておく
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const ss = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const INTRO = { wide: 3.0, dolly: 8.2, hold: 9.6 };
+
+// 馬番ラベル。賭けているプレイヤーがいれば名札を上に付ける
+function labelTexture(num, frame, picks) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const rr = (x, y, w, h, r) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); };
+  if (picks.length) {
+    const tags = picks.slice(0, 3).map((p) => ({ text: p.name.slice(0, 2), color: p.color }));
+    if (picks.length > 3) tags[2] = { text: '+' + (picks.length - 2), color: '#ffffff' };
+    const tw = 78, th = 46, gap = 6, total = tags.length * tw + (tags.length - 1) * gap;
+    let x = 128 - total / 2;
+    g.fillStyle = '#ffffff'; g.beginPath(); g.moveTo(116, 104); g.lineTo(140, 104); g.lineTo(128, 122); g.closePath(); g.fill();
+    g.font = '900 30px "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const t of tags) {
+      rr(x, 58, tw, th, 16); g.fillStyle = t.color; g.fill(); g.lineWidth = 5; g.strokeStyle = '#ffffff'; g.stroke();
+      g.fillStyle = '#111111'; g.fillText(t.text, x + tw / 2, 58 + th / 2 + 2, tw - 10);
+      x += tw + gap;
+    }
+  }
+  g.beginPath(); g.arc(128, 190, 56, 0, Math.PI * 2); g.fillStyle = frame.bg; g.fill();
+  g.lineWidth = 8; g.strokeStyle = frame.fg === '#ffffff' ? '#ffffff' : '#111111'; g.stroke();
+  g.fillStyle = frame.fg; g.font = '900 84px "Arial Black", Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(String(num), 128, 196);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
 
 let instance = null;
 export function getRaceView(root) {
@@ -24,23 +53,27 @@ class RaceView {
     root.innerHTML = `
       <canvas class="rc-canvas"></canvas>
       <div class="rc-hud">
-        <div class="rc-top"><div class="rc-title"></div><div class="rc-remain"></div></div>
-        <div class="rc-order"></div>
-        <canvas class="rc-map" width="264" height="120"></canvas>
+        <div class="rc-hudtop">
+          <div class="rc-info"><div class="rc-title"></div><div class="rc-remain"></div></div>
+          <div class="rc-order">
+            <div class="rc-strip"><div class="rc-lane"></div></div>
+            <div class="rc-under"><div class="rc-top3"></div><canvas class="rc-map" width="264" height="132"></canvas></div>
+          </div>
+        </div>
         <div class="rc-intro"></div>
-        <div class="rc-cutin"></div>
         <div class="rc-banner"></div>
         <div class="rc-caption"></div>
         <div class="rc-btns">
           <button class="rc-btn" data-rc="voice"></button>
           <button class="rc-btn" data-rc="mute"></button>
+          <button class="rc-btn" data-rc="hq"></button>
           <button class="rc-btn" data-rc="menu">スキップ ⏭</button>
         </div>
         <div class="rc-skipmenu"></div>
         <div class="rc-result"></div>
       </div>`;
     const q = (s) => root.querySelector(s);
-    this.el = { canvas: q('.rc-canvas'), title: q('.rc-title'), remain: q('.rc-remain'), order: q('.rc-order'), map: q('.rc-map'), intro: q('.rc-intro'), banner: q('.rc-banner'), caption: q('.rc-caption'), result: q('.rc-result'), btns: q('.rc-btns'), menu: q('.rc-skipmenu'), cutin: q('.rc-cutin') };
+    this.el = { canvas: q('.rc-canvas'), title: q('.rc-title'), remain: q('.rc-remain'), order: q('.rc-order'), lane: q('.rc-lane'), top3: q('.rc-top3'), map: q('.rc-map'), intro: q('.rc-intro'), banner: q('.rc-banner'), caption: q('.rc-caption'), result: q('.rc-result'), btns: q('.rc-btns'), menu: q('.rc-skipmenu') };
     this.lowSpec = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (window.matchMedia && matchMedia('(pointer:coarse)').matches);
     const r = this.renderer = new THREE.WebGLRenderer({ canvas: this.el.canvas, antialias: true, powerPreference: 'high-performance' });
     this.pr = Math.min(window.devicePixelRatio || 1, 2);
@@ -57,12 +90,22 @@ class RaceView {
     this.fov = 40; this.fovS = 40; this.shot = '';
     this.focus = new THREE.Vector3();
     this._p = {}; this._v = new THREE.Vector3();
-    // 芝の蹴り上げ
-    const ND = 260;
-    this.dust = { n: ND, i: 0, pos: new Float32Array(ND * 3).fill(-50), vel: new Float32Array(ND * 3), life: new Float32Array(ND) };
-    const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(this.dust.pos, 3));
-    this.dust.mat = new THREE.PointsMaterial({ color: 0x2f4a1c, size: 0.11, sizeAttenuation: true });
-    this.dust.pts = new THREE.Points(dg, this.dust.mat); this.dust.pts.frustumCulled = false; this.scene.add(this.dust.pts);
+    // 仕上げ処理の後に重ねる物（馬番ラベル・雨）
+    this.overlay = new THREE.Scene();
+    (this.track.overlay || []).forEach((o) => this.overlay.add(o));
+    this.post = new Post(r);
+    let hq = true;
+    try { hq = localStorage.getItem('keibaParty.hq') !== '0'; } catch (e) { /* ignore */ }
+    this.postOn = this.post.ok && hq;
+    this.dof = 1; this.dofT = 1;
+    // 蹴り上げた芝と土の塊
+    const NC = this.lowSpec ? 160 : 260;
+    const clodMesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true }), NC);
+    clodMesh.frustumCulled = false;
+    this.clods = { n: NC, i: 0, mesh: clodMesh, pos: new Float32Array(NC * 3), vel: new Float32Array(NC * 3), rot: new Float32Array(NC * 3), spin: new Float32Array(NC * 3), size: new Float32Array(NC), life: new Float32Array(NC), soil: new THREE.Color(0x3a2a18), grass: new THREE.Color(0x2f5a1e) };
+    this._m4 = new THREE.Matrix4(); this._q4 = new THREE.Quaternion(); this._e3 = new THREE.Euler(); this._s3 = new THREE.Vector3(); this._c = new THREE.Color();
+    for (let i = 0; i < NC; i++) { this._m4.makeScale(0, 0, 0); clodMesh.setMatrixAt(i, this._m4); clodMesh.setColorAt(i, this._c.set(0x3a2a18)); }
+    this.scene.add(clodMesh);
 
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
@@ -71,6 +114,11 @@ class RaceView {
       const b = e.target.closest('[data-rc]'); if (!b) return;
       if (b.dataset.rc === 'mute') { AU.setMuted(!AU.isMuted()); this.syncBtns(); }
       if (b.dataset.rc === 'voice') { AU.setVoice(!AU.isVoiceOn()); this.syncBtns(); }
+      if (b.dataset.rc === 'hq') {
+        this.postOn = this.post.ok && !this.postOn;
+        try { localStorage.setItem('keibaParty.hq', this.postOn ? '1' : '0'); } catch (err) { /* ignore */ }
+        this.perfChecked = true; this.syncBtns();
+      }
       if (b.dataset.rc === 'menu') this.toggleSkipMenu();
     });
     this.el.menu.addEventListener('click', (e) => {
@@ -87,6 +135,9 @@ class RaceView {
   syncBtns() {
     this.root.querySelector('[data-rc="mute"]').textContent = AU.isMuted() ? '🔇 音OFF' : '🔊 音ON';
     this.root.querySelector('[data-rc="voice"]').textContent = AU.isVoiceOn() ? '🎙 実況ON' : '🎙 実況OFF';
+    const hq = this.root.querySelector('[data-rc="hq"]');
+    hq.textContent = this.postOn ? '✨ 高画質' : '⚡ 軽量';
+    hq.style.display = this.post && this.post.ok ? '' : 'none';
   }
 
   resize() {
@@ -94,6 +145,8 @@ class RaceView {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
     this.aspect = w / h;
+    this.post.setSize(w * this.pr, h * this.pr);
+    this.laneW = 0;
   }
 
   // race: {…, order}, opts: {picks:{num:[{name,color}]}, replay:boolean}
@@ -104,38 +157,41 @@ class RaceView {
     const n = this.n = race.horses.length;
     INTRO.dolly = INTRO.wide + n * 0.74; INTRO.hold = INTRO.dolly + 1.4;   // 頭数ぶん紹介の時間を取る
     this.track.setGateSize(n);
-    this.cutin = race.cutin || null; this.cutinDone = false; this.freezeT = 0;
-    this.el.cutin.className = 'rc-cutin'; this.el.cutin.innerHTML = '';
     const rng = mulberry32(race.seed ^ 0x5bd1e995);
-    this.horses.forEach((h) => { this.scene.remove(h.model.root); this.scene.remove(h.label); h.model.dispose(); h.label.material.dispose(); });
+    this.horses.forEach((h) => { this.scene.remove(h.model.root); this.overlay.remove(h.label); h.model.dispose(); h.label.material.map.dispose(); h.label.material.dispose(); });
     this.horses = this.plan.horses.map((ph) => {
       const info = race.horses.find((x) => x.num === ph.num);
       const frame = FRAMES[ph.num - 1];
       const model = new Horse({ num: ph.num, coat: info.coat, frame, rng });
       this.scene.add(model.root);
-      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: numberTexture(ph.num, frame, true), depthTest: false, transparent: true, fog: false }));
-      label.renderOrder = 20; this.scene.add(label);
+      const picks = (opts.picks && opts.picks[ph.num]) || [];
+      const label = new THREE.Sprite(new THREE.SpriteMaterial({ map: labelTexture(ph.num, frame, picks), depthTest: false, transparent: true, fog: false }));
+      label.center.set(0.5, 0.258); label.renderOrder = 20; this.overlay.add(label);
       return { ph, info, model, label, s: 0, prevS: 0, speed: 0, turn: 0, fin: false };
     }).sort((a, b) => a.ph.num - b.ph.num);
     this.track.setEnv(race.env);
     this.track.setGate(false, true);
     this.track.stopConfetti();
     this.track.setVision(race.name, `第${race.no}レース ${race.dist}`);
-    this.dust.mat.color.set(race.env === 'rain' ? 0x4a3d28 : race.env === 'night' ? 0x1c3014 : 0x2f4a1c);
-    this.dust.pos.fill(-50);
+    this.clods.life.fill(0);
+    this.clods.soil.set(race.env === 'rain' ? 0x2e2216 : 0x3a2a18);
+    this.clods.grass.set(race.env === 'night' ? 0x1f3d16 : race.env === 'sunset' ? 0x4a5a22 : 0x2f5a1e);
     this.nominal = parseInt((race.dist.match(/\d+/) || ['2000'])[0], 10);
 
-    // HUD
+    // HUD（上: レース情報 / 隊列バー / 上位3頭とコース図）
     const type = RACE_TYPES[race.type], env = ENVS[race.env];
-    this.el.title.innerHTML = `<b>第${race.no}R ${esc(race.name)}</b><span>${esc(race.dist)}・${env.icon}${env.label}・${type.label}</span>`;
-    this.el.remain.textContent = '';
-    this.el.order.innerHTML = this.horses.map((h) => {
+    this.el.title.innerHTML = `<div class="ri-name"><i>${race.isFinal ? '最終' : race.no + 'R'}</i><b>${esc(race.name)}</b></div><div class="ri-sub"><span>${esc(race.dist)}</span><span class="ri-sec">${env.icon}${env.label}・${type.label}</span></div>`;
+    this.elSec = this.el.title.querySelector('.ri-sec');
+    this.el.remain.innerHTML = '<small>先頭 残り</small><b>-</b><small>m</small>';
+    this.elRem = this.el.remain.querySelector('b');
+    this.el.lane.innerHTML = this.horses.map((h) => {
       const f = FRAMES[h.ph.num - 1];
       const picks = (opts.picks && opts.picks[h.ph.num]) || [];
-      return `<div class="rc-row" data-num="${h.ph.num}"><i style="background:${f.bg};color:${f.fg}">${h.ph.num}</i><span>${esc(h.info.name)}</span>${picks.map((p) => `<em style="background:${p.color}">${esc(p.name.slice(0, 2))}</em>`).join('')}</div>`;
+      return `<i class="rc-bub" data-num="${h.ph.num}" style="background:${f.bg};color:${f.fg}">${h.ph.num}${picks.length ? `<u>${picks.slice(0, 4).map((p) => `<s style="background:${p.color}"></s>`).join('')}</u>` : ''}</i>`;
     }).join('');
-    this.rows = {};
-    this.el.order.querySelectorAll('.rc-row').forEach((r) => { this.rows[r.dataset.num] = r; });
+    this.bubs = {};
+    this.el.lane.querySelectorAll('.rc-bub').forEach((b) => { this.bubs[b.dataset.num] = b; });
+    this.el.top3.innerHTML = ''; this.laneW = 0;
     this.el.order.classList.remove('show');
     this.el.result.classList.remove('show'); this.el.result.innerHTML = '';
     this.el.banner.className = 'rc-banner'; this.el.caption.textContent = ''; this.el.caption.classList.remove('show');
@@ -205,8 +261,6 @@ class RaceView {
       this.el.intro.classList.remove('show'); this.el.order.classList.add('show');
     }
     this.raceT = t; this.timeScale = 1;
-    if (this.cutin && t > this.cutin.tau * Tw) this.cutinDone = true;
-    this.freezeT = 0; this.el.cutin.className = 'rc-cutin';
     const cues = this.plan.cues;
     while (this.cueIdx < cues.length && cues[this.cueIdx].t < t) this.cueIdx++;
     this.el.caption.classList.remove('show'); this.capT = 0;
@@ -219,7 +273,6 @@ class RaceView {
   skip() {
     if (this.state === 'result') return;
     this.el.menu.classList.remove('show');
-    this.cutinDone = true; this.freezeT = 0; this.el.cutin.className = 'rc-cutin';
     AU.hush(); AU.sfx.stopFanfare(); AU.setAmbience(0, 0.15);
     // ゴール後の状態へ飛ばす
     this.state = 'after'; this.raceT = this.plan.lastFinish + 2.5; this.afterT = 99; this.timeScale = 1; this.goalShown = true;
@@ -273,7 +326,8 @@ class RaceView {
       this.frameAcc += rdt; this.frameCount++;
       if (this.frameCount >= 80) {
         const avg = this.frameAcc / this.frameCount;
-        if (avg > 0.03) { this.pr = Math.max(1, this.pr * 0.7); this.renderer.setPixelRatio(this.pr); this.resize(); if (avg > 0.045) this.renderer.shadowMap.enabled = false; this.frameAcc = 0; this.frameCount = 0; if (this.pr <= 1) this.perfChecked = true; }
+        if (avg > 0.03 && this.postOn) { this.postOn = false; this.syncBtns(); this.frameAcc = 0; this.frameCount = 0; }
+        else if (avg > 0.03) { this.pr = Math.max(1, this.pr * 0.7); this.renderer.setPixelRatio(this.pr); this.resize(); if (avg > 0.045) this.renderer.shadowMap.enabled = false; this.frameAcc = 0; this.frameCount = 0; if (this.pr <= 1) this.perfChecked = true; }
         else this.perfChecked = true;
       }
     }
@@ -295,12 +349,7 @@ class RaceView {
       const slow = lead > L - 13 && this.raceT < second + 0.35;
       const target = slow ? 0.28 : 1;
       this.timeScale += (target - this.timeScale) * Math.min(1, rdt * (slow ? 9 : 3));
-      if (this.freezeT > 0) {
-        // カットイン中: 時間をほぼ止めて見せる
-        this.freezeT -= rdt;
-        dtR = rdt * 0.045;
-        if (this.freezeT <= 0) { this.el.cutin.classList.add('out'); setTimeout(() => { this.el.cutin.className = 'rc-cutin'; }, 320); }
-      } else dtR = rdt * this.timeScale;
+      dtR = rdt * this.timeScale;
       this.raceT += dtR;
     }
     this.placeHorses(this.state === 'intro' ? 0 : this.raceT, this.state === 'intro' ? rdt : dtR);
@@ -315,7 +364,6 @@ class RaceView {
     const U0 = T.U0;
 
     if (this.state === 'run') {
-      if (this.cutin && !this.cutinDone && this.raceT >= this.cutin.tau * plan.Tw) { this.cutinDone = true; this.showCutin(); }
       // 実況
       while (this.cueIdx < plan.cues.length && plan.cues[this.cueIdx].t <= this.raceT) {
         const c = plan.cues[this.cueIdx++];
@@ -352,9 +400,10 @@ class RaceView {
         if (!h.model.strikes.length) continue;
         const dist = h.model.root.position.distanceTo(camP);
         for (const li of h.model.strikes) {
-          if (dist < 70) {
+          if (dist < 65) {
             h.model.hoofWorld(li, this._v);
-            for (let k = 0; k < 2; k++) this.spawnDust(this._v, h);
+            const nk = dist < 25 ? 4 : 2;
+            for (let k = 0; k < nk; k++) this.spawnDust(this._v, h);
           }
           if (dist < 30 && Math.random() < 0.6) AU.sfx.hoof(clamp(0.5 - dist / 70, 0.05, 0.45));
         }
@@ -366,7 +415,7 @@ class RaceView {
     for (const h of this.horses) {
       const d = h.label.position.distanceTo(camP);
       const sc = clamp(2 * d * Math.tan((this.fov * Math.PI) / 360) * ((this.aspect || 1) < 1 ? 0.036 : 0.06), 0.42, 14);
-      h.label.scale.set(sc, sc, 1);
+      h.label.scale.set(sc * 2, sc * 2, 1);
       h.label.position.y = 3.0 + sc * 0.35;
       h.label.visible = this.state !== 'intro';
     }
@@ -389,7 +438,14 @@ class RaceView {
     if (this.hudT <= 0) { this.hudT = 0.2; this.updateHud(sorted); }
     this.drawMap();
 
-    this.renderer.render(this.scene, this.camera);
+    // 描画: 本編 →（高画質なら背景ボケなどの仕上げ）→ 馬番ラベルと雨を重ねる
+    this.dof += (this.dofT - this.dof) * Math.min(1, rdt * 4);
+    if (this.postOn) this.post.render(this.scene, this.camera, this.camera.position.distanceTo(this.ltS), this.dof, this.real);
+    else this.renderer.render(this.scene, this.camera);
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    this.renderer.render(this.overlay, this.camera);
+    this.renderer.autoClear = true;
   }
 
   updateCamera(rdt, g) {
@@ -417,14 +473,6 @@ class RaceView {
         this.P(U0 + lerp(15, 13, k), gc, 1.9, cp); this.P(U0, gc, 1.5, lt); width = this.n * 1.7 + 3.2;
         if (this.introIdx !== 99) { this.introIdx = 99; this.el.intro.innerHTML = '<div class="rc-ready">ゲートイン完了</div>'; }
       }
-    } else if (this.state === 'run' && this.freezeT > 0 && this.cutin) {
-      // カットイン: 対象の馬をアップで
-      shot = 'cutin';
-      const w = this.horses.find((h) => h.ph.num === this.cutin.num);
-      const d = w.ph.latAt(this.raceT);
-      anchorH = w;
-      // 帯に隠れないよう、馬が画面の上寄りに来る向きで撮る
-      this.P(U0 + w.s + 7.5, d - 3.6, 1.6, cp); this.P(U0 + w.s + 0.3, d, port ? 0.2 : 0.7, lt); width = 6.5; minV = 14; damp = 5;
     } else if (this.state === 'run' && this.raceT < this.plan.Tw + 0.01 || (this.state === 'run' && lead.s < L + 14)) {
       const s = lead.s;
       // 大逃げなどで先頭が大きく離れたら、「逃げる先頭」と「追う集団」を交互に映す
@@ -457,7 +505,11 @@ class RaceView {
         pts = grp.filter((h, i) => i < 3 && grp[0].s - h.s < 9);
         const gS = pts.reduce((a, h) => a + h.s, 0) / pts.length;
         if (port) maxV = 74;
-        if (port) { this.P(U0 + gS + 15, -8, 2.9, cp); this.P(U0 + gS + 0.5, 6, 1.2, lt); }
+        if (port) {
+          // 縦持ち: 馬群の正面に回り込み、向かってくる迫力を見せる
+          const cl = pts.reduce((a, h) => a + h.ph.latAt(this.raceT), 0) / pts.length;
+          this.P(U0 + pts[0].s + 15, cl + 0.5, 1.4, cp); this.P(U0 + gS, cl, 2.6, lt);
+        }
         else { this.P(U0 + gS + 9.5, -11.5, 3.0, cp); this.P(U0 + gS + 1.2, 6, 1.2, lt); }
       } else if (s < L - 15) {
         shot = 'close';
@@ -477,6 +529,7 @@ class RaceView {
       const d = w.ph.latAt(this.raceT);
       this.P(U0 + w.s + 10.5, d - 4.5, 1.25, cp); this.P(U0 + w.s, d, 1.75, lt); width = 7.5; minV = 14; damp = 5;
     }
+    this.dofT = ({ wide: 0.15, dolly: 1, gatefront: 0.5, drone: 0.5, finish: 0.9 })[shot.replace(/[LP]$/, '')] ?? 1;
     // 画角合わせ（縦持ちでも収まるように距離を調整）
     const asp = this.aspect || 1;
     let v;
@@ -522,7 +575,7 @@ class RaceView {
     // 走っている馬に対する相対位置で平滑化（追従ショットが遅れて馬が切れるのを防ぐ）
     const anchor = (shot === 'winner' ? this.horses.find((h) => h.ph.num === this.plan.horses[0].num) : anchorH).model.root.position;
     const moving = this.state !== 'intro';
-    const trackCam = /^(back|drone|stretch|close|winner|cutin)/.test(shot);
+    const trackCam = /^(back|drone|stretch|close|winner)/.test(shot);
     const tv = this._v;
     if (shot !== this.shot) {
       this.shot = shot; this.cpS.copy(cp); this.ltS.copy(lt); this.fovS = v;
@@ -545,21 +598,6 @@ class RaceView {
     this.camera.lookAt(this.ltS);
   }
 
-  // 激熱カットイン（虹 / 金）
-  showCutin() {
-    const ci = this.cutin, rainbow = ci.kind === 'rainbow';
-    const h = this.race.horses.find((x) => x.num === ci.num); const f = FRAMES[ci.num - 1];
-    this.freezeT = rainbow ? 2.9 : 2.5;
-    this.el.caption.classList.remove('show'); this.capT = 0;
-    this.el.cutin.innerHTML = `<div class="ci-flash"></div><div class="ci-rays"></div><div class="ci-edge"></div>
-      <div class="ci-band"><div class="ci-top">${rainbow ? '超激アツ！！' : '激アツ！'}</div>
-        <div class="ci-main"><i style="background:${f.bg};color:${f.fg}">${ci.num}</i><b>${esc(h.name)}</b></div>
-        <div class="ci-sub">${rainbow ? '🌈 これは鉄板！！' : '👑 勝負気配！'}</div></div>`;
-    this.el.cutin.className = 'rc-cutin show ' + (rainbow ? 'ci-rainbow' : 'ci-gold');
-    AU.hush(); AU.sfx.cutin(rainbow);
-    AU.say(rainbow ? `${h.name}、これは激アツだ！` : `${h.name}、手応え十分！`, 5);
-  }
-
   showIntroCard(num) {
     const h = this.race.horses.find((x) => x.num === num); const f = FRAMES[num - 1];
     this.el.intro.innerHTML = `<div class="rc-card"><i style="background:${f.bg};color:${f.fg}">${num}</i><div><b>${esc(h.name)}</b><span>${h.pop}番人気・単勝 ${h.odds.toFixed(1)}倍・${STYLES[h.style].label}</span></div></div>`;
@@ -567,56 +605,85 @@ class RaceView {
   }
 
   spawnDust(v, h) {
-    const d = this.dust, i = d.i; d.i = (d.i + 1) % d.n;
+    const d = this.clods, i = d.i; d.i = (d.i + 1) % d.n;
     const head = h.model.root.rotation.y;
     const bx = -Math.cos(head), bz = Math.sin(head);
-    d.pos[i * 3] = v.x; d.pos[i * 3 + 1] = 0.05; d.pos[i * 3 + 2] = v.z;
-    const sp = 2 + Math.random() * 3;
-    d.vel[i * 3] = bx * sp + (Math.random() - 0.5) * 2; d.vel[i * 3 + 1] = 1.8 + Math.random() * 2.8; d.vel[i * 3 + 2] = bz * sp + (Math.random() - 0.5) * 2;
-    d.life[i] = 0.9;
+    d.pos[i * 3] = v.x + (Math.random() - 0.5) * 0.12; d.pos[i * 3 + 1] = 0.04; d.pos[i * 3 + 2] = v.z + (Math.random() - 0.5) * 0.12;
+    const sp = 2.5 + Math.random() * 4.5;
+    d.vel[i * 3] = bx * sp + (Math.random() - 0.5) * 2.4; d.vel[i * 3 + 1] = 2.2 + Math.random() * 3.6; d.vel[i * 3 + 2] = bz * sp + (Math.random() - 0.5) * 2.4;
+    for (let k = 0; k < 3; k++) { d.rot[i * 3 + k] = Math.random() * 6.28; d.spin[i * 3 + k] = (Math.random() - 0.5) * 16; }
+    d.size[i] = 0.022 + Math.random() * Math.random() * 0.06;
+    d.life[i] = 1.3;
+    d.mesh.setColorAt(i, this._c.copy(d.soil).lerp(d.grass, Math.random() < 0.45 ? 0.75 + Math.random() * 0.25 : Math.random() * 0.3));
+    d.mesh.instanceColor.needsUpdate = true;
   }
   updateDust(dt) {
-    const d = this.dust;
+    const d = this.clods, m = this._m4, q = this._q4, e = this._e3, sv = this._s3, pv = this._v;
+    let any = false;
     for (let i = 0; i < d.n; i++) {
       if (d.life[i] <= 0) continue;
+      any = true;
       d.life[i] -= dt;
       d.vel[i * 3 + 1] -= 9.8 * dt;
       d.pos[i * 3] += d.vel[i * 3] * dt; d.pos[i * 3 + 1] += d.vel[i * 3 + 1] * dt; d.pos[i * 3 + 2] += d.vel[i * 3 + 2] * dt;
-      if (d.pos[i * 3 + 1] < 0 || d.life[i] <= 0) { d.life[i] = 0; d.pos[i * 3 + 1] = -50; }
+      for (let k = 0; k < 3; k++) d.rot[i * 3 + k] += d.spin[i * 3 + k] * dt;
+      let sc = d.size[i];
+      if (d.pos[i * 3 + 1] < 0 || d.life[i] <= 0) { d.life[i] = 0; sc = 0; }
+      e.set(d.rot[i * 3], d.rot[i * 3 + 1], d.rot[i * 3 + 2]); q.setFromEuler(e);
+      pv.set(d.pos[i * 3], d.pos[i * 3 + 1], d.pos[i * 3 + 2]); sv.set(sc * 1.3, sc * 0.7, sc);
+      m.compose(pv, q, sv); d.mesh.setMatrixAt(i, m);
     }
-    d.pts.geometry.attributes.position.needsUpdate = true;
+    if (any) d.mesh.instanceMatrix.needsUpdate = true;
   }
 
   updateHud() {
     if (this.state === 'intro') return;
     const ranks = this.plan.ranksAt(this.raceT);
-    const rowH = this.el.order.querySelector('.rc-row').offsetHeight + 3;
-    ranks.forEach((h, i) => {
-      const row = this.rows[h.num];
-      row.style.transform = `translateY(${i * rowH}px)`;
-      row.classList.toggle('lead', i === 0);
+    const byNum = {};
+    for (const h of this.horses) byNum[h.ph.num] = h;
+    // 隊列バー: 先頭を左端に、後ろとの差をそのまま間隔にする
+    if (!this.laneW) this.laneW = Math.max(60, this.el.lane.clientWidth - 28);
+    const lead = byNum[ranks[0].num].s;
+    let maxGap = 0;
+    for (const r of ranks) maxGap = Math.max(maxGap, lead - byNum[r.num].s);
+    const scale = Math.max(maxGap, 14);
+    ranks.forEach((r, i) => {
+      const b = this.bubs[r.num];
+      const x = (Math.max(0, lead - byNum[r.num].s) / scale) * this.laneW;
+      b.style.transform = `translateX(${x.toFixed(1)}px)`;
+      b.style.zIndex = String(30 - i);
+      b.classList.toggle('lead', i === 0);
     });
-    this.el.order.style.height = rowH * this.horses.length + 'px';
-    const rem = Math.max(0, 1 - this.leadS / T.L) * this.nominal;
-    this.el.remain.innerHTML = this.goalShown ? '' : rem > 100 ? `残り <b>${Math.ceil(rem / 100) * 100}</b>m` : '<b>ゴール前！</b>';
+    const key = ranks.slice(0, 3).map((r) => r.num).join('-');
+    if (key !== this.top3Key) {
+      this.top3Key = key;
+      this.el.top3.innerHTML = ranks.slice(0, 3).map((r, i) => {
+        const f = FRAMES[r.num - 1];
+        return `<div class="t3"><em>${i + 1}</em><i style="background:${f.bg};color:${f.fg}">${r.num}</i><span>${esc(r.name)}</span></div>`;
+      }).join('');
+    }
+    const s = this.leadS, L = T.L;
+    const rem = Math.max(0, 1 - s / L) * this.nominal;
+    this.elRem.textContent = this.goalShown ? '0' : String(Math.max(10, Math.round(rem / 10) * 10));
+    this.elSec.textContent = this.goalShown ? 'ゴール！' : s < 40 ? 'スタート' : s < 260 ? '向正面' : s < 480 ? '3〜4コーナー' : rem > 200 ? '最終直線' : 'ゴール前';
   }
 
   drawMap() {
     const c = this.el.map, g = c.getContext('2d');
-    const w = c.width, h = c.height, sc = w / 560, cx = w / 2, cy = h / 2;
+    const w = c.width, h = c.height, sc = w / 580, cx = w / 2, cy = h / 2;
     g.clearRect(0, 0, w, h);
     const X = (x) => cx + x * sc, Y = (z) => cy + z * sc;
     const A = T.A, R = T.R + T.W / 2;
     g.beginPath(); g.moveTo(X(-A), Y(R)); g.lineTo(X(A), Y(R)); g.arc(X(A), Y(0), R * sc, Math.PI / 2, -Math.PI / 2, true);
     g.lineTo(X(-A), Y(-R)); g.arc(X(-A), Y(0), R * sc, -Math.PI / 2, Math.PI / 2, true); g.closePath();
-    g.lineWidth = 9; g.strokeStyle = 'rgba(40,130,50,.9)'; g.stroke();
-    g.lineWidth = 1.5; g.strokeStyle = 'rgba(255,255,255,.55)'; g.stroke();
-    g.fillStyle = '#fff'; g.fillRect(X(this.track.goal.x) - 1.5, Y(T.R) - 2, 3, 14);
+    g.lineWidth = 9; g.strokeStyle = '#c9d6f2'; g.stroke();
+    g.lineWidth = 1.5; g.strokeStyle = '#7f95c8'; g.stroke();
+    g.fillStyle = '#16224d'; g.fillRect(X(this.track.goal.x) - 2, Y(T.R) - 3, 4, 16);
     const sorted = this.horses.slice().sort((a, b) => a.s - b.s);
     for (const hz of sorted) {
       const f = FRAMES[hz.ph.num - 1], p = hz.model.root.position;
-      g.beginPath(); g.arc(X(p.x), Y(p.z), 5.5, 0, Math.PI * 2); g.fillStyle = f.bg; g.fill();
-      g.lineWidth = 1.5; g.strokeStyle = f.fg === '#ffffff' ? '#fff' : '#111'; g.stroke();
+      g.beginPath(); g.arc(X(p.x), Y(p.z), 6, 0, Math.PI * 2); g.fillStyle = f.bg; g.fill();
+      g.lineWidth = 1.5; g.strokeStyle = '#16224d'; g.stroke();
     }
   }
 
