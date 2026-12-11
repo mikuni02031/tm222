@@ -1,5 +1,5 @@
 // プロシージャル3Dサラブレッド + 騎手。外部モデル不使用、全てコードで造形。
-import * as THREE from '../vendor/three.module.min.js';
+import * as THREE from '../../vendor/three.module.min.js';
 
 const D2R = Math.PI / 180;
 const lerp = (a, b, t) => a + (b - a) * t;

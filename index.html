@@ -7,20 +7,63 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="競馬パーティー">
-<title>競馬パーティー</title>
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230b3d1e'/%3E%3Ctext x='50' y='70' font-size='62' text-anchor='middle'%3E%F0%9F%8F%87%3C/text%3E%3C/svg%3E">
+<meta name="apple-mobile-web-app-title" content="パーティーゲーム">
+<title>パーティーゲーム</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230b3d1e'/%3E%3Ctext x='50' y='70' font-size='62' text-anchor='middle'%3E%F0%9F%8D%BB%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Dela+Gothic+One&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
+<style>
+  :root { --bg: #0a2e18; --bg2: #0f4424; --card: #14532d; --card2: #186236; --line: rgba(255, 255, 255, .14); --gold: #f5c542; --gold2: #ffe08a; --txt: #f6f8f4; --mut: #b4c8b8; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--txt); font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Kaku Gothic ProN', 'Yu Gothic', 'Noto Sans JP', Meiryo, sans-serif; }
+  body { min-height: 100dvh; background: radial-gradient(120% 70% at 50% 0%, #17633a 0%, var(--bg2) 45%, var(--bg) 100%) fixed; }
+  main { max-width: 540px; margin: 0 auto; padding: calc(28px + env(safe-area-inset-top)) 14px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+  h1 { margin: 0; text-align: center; font-family: 'Dela Gothic One', sans-serif; font-weight: 400; font-size: clamp(30px, 9vw, 44px); color: var(--gold2); text-shadow: 0 4px 0 #063016; }
+  .sub { text-align: center; color: var(--mut); font-size: 14px; margin: -6px 0 6px; }
+  .game { display: flex; align-items: center; gap: 14px; text-decoration: none; color: inherit; background: linear-gradient(180deg, var(--card2), var(--card)); border: 1px solid var(--line); border-radius: 18px; padding: 16px; box-shadow: 0 4px 0 rgba(0, 0, 0, .35), 0 8px 20px rgba(0, 0, 0, .25); transition: transform .08s; }
+  .game:active { transform: translateY(2px); }
+  .game .ico { font-size: 44px; width: 64px; height: 64px; border-radius: 16px; background: rgba(0, 0, 0, .28); display: flex; align-items: center; justify-content: center; flex: none; }
+  .game b { display: block; font-family: 'Dela Gothic One', sans-serif; font-weight: 400; font-size: 21px; }
+  .game span { display: block; font-size: 13px; color: var(--mut); line-height: 1.5; margin-top: 2px; }
+  .game .go { margin-left: auto; font-size: 24px; color: var(--gold); flex: none; }
+  .ledger { background: rgba(0, 0, 0, .25); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; font-size: 14px; }
+  .ledger h2 { margin: 0 0 6px; font-size: 14px; color: var(--gold2); }
+  .ledger ul { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+  .ledger li { background: rgba(0, 0, 0, .3); border-radius: 99px; padding: 4px 12px; font-weight: 700; }
+  .ledger li b { color: var(--gold2); margin-left: 4px; }
+  .ledger p { margin: 0; color: var(--mut); }
+  footer { text-align: center; color: var(--mut); font-size: 12px; margin-top: 4px; }
+</style>
 </head>
 <body>
-<div id="app"><div class="boot">🏇 読み込み中…</div></div>
-<div id="race"></div>
-<div id="modal"></div>
-<noscript>このゲームは JavaScript が必要です。</noscript>
-<script type="module" src="js/main.js"></script>
+<main>
+  <h1>パーティーゲーム</h1>
+  <p class="sub">スマホ1台でみんなで遊ぼう 🍻</p>
+  <div id="games"></div>
+  <section class="ledger">
+    <h2>🍶 お酒帳簿（全ゲーム共通）</h2>
+    <div id="ledger"><p>読み込み中…</p></div>
+  </section>
+  <footer>お酒は20歳になってから。無理せず楽しく！</footer>
+</main>
+<script type="module">
+  import { loadLedger } from './shared/storage.js';
+
+  // ゲームを増やすときは、フォルダを作ってここに1行足す
+  const GAMES = [
+    { dir: 'keiba', icon: '🏇', title: '競馬パーティー', desc: '単勝・複勝・馬単・3連単で一攫千金。3Dレースで勝負！' },
+  ];
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  document.getElementById('games').innerHTML = GAMES.map((g) =>
+    `<a class="game" href="./${g.dir}/"><div class="ico">${g.icon}</div><div><b>${esc(g.title)}</b><span>${esc(g.desc)}</span></div><div class="go">›</div></a>`).join('');
+
+  const led = await loadLedger();
+  const owing = Object.keys(led.people).filter((n) => led.people[n].owed > 0).sort((a, b) => led.people[b].owed - led.people[a].owed);
+  document.getElementById('ledger').innerHTML = owing.length
+    ? `<ul>${owing.map((n) => `<li>${esc(n)}<b>${led.people[n].owed}杯</b></li>`).join('')}</ul>`
+    : '<p>未消化のお酒はありません 🎉</p>';
+</script>
 </body>
 </html>

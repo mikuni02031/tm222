@@ -1,7 +1,7 @@
 // 映像の仕上げ: 被写界深度（背景ボケ）・グロー・色調整・周辺減光
 // 追加の描画パスを増やさないよう、不透明マテリアルのアルファにカメラからの距離を書き込み、
 // 1枚のレンダーターゲット（ミップマップ付き）からまとめて処理する。
-import * as THREE from '../vendor/three.module.min.js';
+import * as THREE from '../../vendor/three.module.min.js';
 
 const DEPTH_RANGE = 200;      // アルファ 1.0 が表す距離[m]
 
